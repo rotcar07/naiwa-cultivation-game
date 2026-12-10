@@ -75,7 +75,15 @@
   const attendanceWarning = byId('attendance-warning');
   const ddlOptions = byId('ddl-options');
   const eggArt = byId('egg-art');
-  const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, unlockDialog];
+  const branchMapButton = byId('open-branch-map');
+  const branchMapDialog = byId('branch-map-dialog');
+  const branchMapSvg = byId('branch-map-svg');
+  const branchMapRoutes = byId('branch-map-routes');
+  const rareEventDialog = byId('rare-event-dialog');
+  const rareEventTitle = byId('rare-event-title');
+  const rareEventChance = byId('rare-event-chance');
+  const rareEventContinue = byId('rare-event-continue');
+  const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, unlockDialog, branchMapDialog, rareEventDialog];
   const unlockEffects = new window.CollectibleFX(byId('unlock-particles'));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const progress = readProgress();
@@ -103,6 +111,27 @@
   let attendanceTimer;
   let detourSeen = false;
   let inDetour = false;
+  let rareEventAction = null;
+
+  const branchKey = (source, choice, target) => `${source}|${choice}|${target}`;
+  const branchEdges = Object.entries(story.nodes).flatMap(([source, node]) => node.choices.flatMap((choice) => {
+    const destinations = [choice.to, ...(choice.variants || []).map(({ to }) => to)];
+    const edges = [...new Set(destinations)].map((target) => ({
+      source, target, choice: choice.id, label: choice.label,
+      chance: target === choice.to ? null : choice.variants?.find((variant) => variant.to === target)?.chance,
+      key: branchKey(source, choice.id, target),
+    }));
+    if (Object.hasOwn(story.endings, choice.to) && story.ddlDetour) {
+      edges.push({
+        source, target: 'ddlDetour', choice: choice.id,
+        label: `${choice.label} · 临时支线`, chance: story.ddlDetour.chance,
+        key: branchKey(source, choice.id, 'ddlDetour'),
+      });
+    }
+    return edges;
+  }));
+  const mapNodeIds = new Set([...Object.keys(story.nodes), ...Object.keys(story.endings), ...(story.ddlDetour ? ['ddlDetour'] : [])]);
+  const validBranchKeys = new Set(branchEdges.map(({ key }) => key));
 
   function readProgress() {
     try {
@@ -118,11 +147,13 @@
           ? record.collectionScore : 0,
         endings,
         achievements,
+        visitedNodes: new Set(Array.isArray(record?.visitedNodes) ? record.visitedNodes.filter((id) => mapNodeIds.has(id)) : []),
+        unlockedBranches: new Set(Array.isArray(record?.unlockedBranches) ? record.unlockedBranches.filter((id) => validBranchKeys.has(id)) : []),
         laugh: record?.laugh === true,
         soundEnabled: record?.soundEnabled !== false,
       };
     } catch {
-      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), laugh: false, soundEnabled: true };
+      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), visitedNodes: new Set(), unlockedBranches: new Set(), laugh: false, soundEnabled: true };
     }
   }
 
@@ -132,10 +163,163 @@
         ...progress,
         endings: [...progress.endings],
         achievements: [...progress.achievements],
+        visitedNodes: [...progress.visitedNodes],
+        unlockedBranches: [...progress.unlockedBranches],
       }));
     } catch {
       // The current page still retains progress if browser storage is unavailable.
     }
+  }
+
+  function unlockBranch(source, choice, target) {
+    const key = branchKey(source, choice, target);
+    if (!validBranchKeys.has(key) || progress.unlockedBranches.has(key)) return false;
+    progress.unlockedBranches.add(key);
+    return true;
+  }
+
+  function markVisitedNode(id) {
+    if (!mapNodeIds.has(id) || progress.visitedNodes.has(id)) return false;
+    progress.visitedNodes.add(id);
+    return true;
+  }
+
+  function mapLane(id, seen = new Set()) {
+    if (id === 'ddlDetour') return 4;
+    if (id.startsWith('planning')) return 1;
+    if (id.startsWith('coding')) return 2;
+    if (id.startsWith('poster')) return 3;
+    if (['start', 'vote', 'roles'].includes(id) || seen.has(id)) return 0;
+    seen.add(id);
+    const parents = branchEdges.filter((edge) => edge.target === id).map((edge) => mapLane(edge.source, new Set(seen)));
+    const lanes = [...new Set(parents)];
+    return lanes.length === 1 ? lanes[0] : 0;
+  }
+
+  function renderBranchMap() {
+    const unlocked = branchEdges.filter((edge) => progress.unlockedBranches.has(edge.key));
+    const visibleNodes = new Set([story.start, ...progress.visitedNodes, ...progress.endings]);
+    for (const edge of unlocked) {
+      visibleNodes.add(edge.source);
+      visibleNodes.add(edge.target);
+    }
+
+    const ranks = new Map([[story.start, 0]]);
+    for (let pass = 0; pass < mapNodeIds.size; pass += 1) {
+      for (const edge of branchEdges) {
+        if (!ranks.has(edge.source)) continue;
+        ranks.set(edge.target, Math.max(ranks.get(edge.target) || 0, ranks.get(edge.source) + 1));
+      }
+    }
+    const columns = new Map();
+    for (const id of visibleNodes) {
+      const rank = ranks.get(id) || 0;
+      if (!columns.has(rank)) columns.set(rank, []);
+      columns.get(rank).push(id);
+    }
+    const laneNames = ['共同主线', '策划支线', '程序支线', '易拉宝支线', '随机事件'];
+    for (const column of columns.values()) column.sort((a, b) => mapLane(a) - mapLane(b) || [...mapNodeIds].indexOf(a) - [...mapNodeIds].indexOf(b));
+    const maxRank = Math.max(...columns.keys());
+    const width = Math.max(760, 125 + (maxRank + 1) * 178);
+    const rowGap = 76;
+    const height = Math.max(190, Math.max(...[...columns.values()].map((column) => column.length)) * rowGap + 44);
+    const nodeWidth = 146;
+    const nodeHeight = 46;
+    const positions = new Map();
+    for (const [rank, column] of columns) {
+      const top = (height - (column.length - 1) * rowGap - nodeHeight) / 2;
+      column.forEach((id, index) => positions.set(id, { x: 34 + rank * 178, y: top + index * rowGap }));
+    }
+
+    branchMapSvg.replaceChildren();
+    branchMapSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    branchMapSvg.setAttribute('width', String(width));
+    branchMapSvg.setAttribute('height', String(height));
+    branchMapSvg.style.width = `${width}px`;
+    branchMapSvg.style.height = `${height}px`;
+
+    for (const edge of unlocked) {
+      const from = positions.get(edge.source);
+      const to = positions.get(edge.target);
+      if (!from || !to) continue;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const x1 = from.x + nodeWidth;
+      const y1 = from.y + nodeHeight / 2;
+      const x2 = to.x;
+      const y2 = to.y + nodeHeight / 2;
+      const bend = Math.max(24, (x2 - x1) * .48);
+      path.setAttribute('d', `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`);
+      path.setAttribute('class', 'map-edge');
+      path.dataset.unlocked = '';
+      if (edge.chance !== null) path.dataset.rare = '';
+      branchMapSvg.append(path);
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      label.setAttribute('class', 'map-edge-label');
+      label.setAttribute('x', String((x1 + x2) / 2));
+      label.setAttribute('y', String((y1 + y2) / 2 - 5));
+      const suffix = edge.chance !== null ? ` ${percentage.format(edge.chance)}` : '';
+      label.textContent = `${Array.from(edge.label).slice(0, 9).join('')}${Array.from(edge.label).length > 9 ? '…' : ''}${suffix}`;
+      branchMapSvg.append(label);
+    }
+
+    for (const [id, point] of positions) {
+      const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      group.setAttribute('class', 'map-node');
+      if (progress.visitedNodes.has(id) || progress.endings.has(id)) group.dataset.visited = '';
+      else group.dataset.locked = '';
+      if (gameOpen && mode === 'story' && currentNode === id) group.dataset.current = '';
+      group.setAttribute('transform', `translate(${point.x} ${point.y})`);
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('width', String(nodeWidth));
+      rect.setAttribute('height', String(nodeHeight));
+      rect.setAttribute('rx', '11');
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('x', String(nodeWidth / 2));
+      text.setAttribute('y', String(nodeHeight / 2));
+      const title = story.nodes[id]?.title || story.endings[id]?.title || (id === 'ddlDetour' ? story.ddlDetour.title : '？？？');
+      const known = progress.visitedNodes.has(id) || progress.endings.has(id) || id === story.start;
+      text.textContent = known ? `${Array.from(title).slice(0, 9).join('')}${Array.from(title).length > 9 ? '…' : ''}` : '？？？';
+      const nodeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      nodeTitle.textContent = known ? `${laneNames[mapLane(id)]} · ${title}` : '尚未发现的故事节点';
+      group.append(rect, text, nodeTitle);
+      branchMapSvg.append(group);
+    }
+
+    const routeItems = unlocked.map((edge) => {
+      const source = story.nodes[edge.source]?.title || '故事开始';
+      const target = story.nodes[edge.target]?.title || story.endings[edge.target]?.title || story.ddlDetour.title;
+      return `${source}：${edge.label} → ${target}${edge.chance !== null ? `（${percentage.format(edge.chance)}）` : ''}`;
+    });
+    branchMapRoutes.replaceChildren(...routeItems.map((route) => {
+      const item = document.createElement('li');
+      item.textContent = route;
+      return item;
+    }));
+    byId('branch-map-summary').textContent = `已到达 ${progress.visitedNodes.size} 个故事节点，解锁 ${unlocked.length} 条路线，完成 ${progress.endings.size} 个结局。`;
+  }
+
+  function openBranchMap() {
+    if (!gameOpen || mode !== 'story' || branchMapDialog.open || cutTimer !== null || modalOpen()) return;
+    renderBranchMap();
+    showModal(branchMapDialog);
+    byId('branch-map-title').focus({ preventScroll: true });
+  }
+
+  function showRareEvent({ chance, description = '命运的支线悄悄打开了。', onContinue }) {
+    rareEventAction = onContinue;
+    rareEventTitle.textContent = '小概率事件触发！';
+    byId('rare-event-description').textContent = description;
+    rareEventChance.textContent = `触发概率 ${percentage.format(chance)}`;
+    showModal(rareEventDialog);
+    rareEventContinue.focus({ preventScroll: true });
+  }
+
+  function dismissRareEvent() {
+    if (!rareEventDialog.open) return;
+    const next = rareEventAction;
+    rareEventAction = null;
+    rareEventDialog.close();
+    if (gameOpen && mode === 'story') next?.();
   }
 
   function updateScore(score) {
@@ -364,6 +548,9 @@
     const layout = available.length === 3 ? ['left', 'forward', 'right']
       : available.length === 2 ? ['left', 'right'] : ['forward'];
     choices = available.map((choice, index) => ({ ...choice, direction: layout[index] }));
+    let mapChanged = markVisitedNode(currentNode);
+    for (const choice of choices) mapChanged = unlockBranch(currentNode, choice.id, choice.to) || mapChanged;
+    if (mapChanged) saveProgress();
     selectedChoice = null;
     branchControls.replaceChildren();
     for (const choice of choices) {
@@ -400,6 +587,8 @@
   }
 
   function showScene(node, scene, opening = false) {
+    const nodeChanged = markVisitedNode(currentNode);
+    if (nodeChanged) saveProgress();
     byId('story-kicker').textContent = `${courseName} · ${opening ? '故事开始' : '故事片段'}`;
     byId('story-title').textContent = node.title;
     narrate(storyDialog, 'story', scene ? `${scene}\n\n${node.text}` : node.text, continueJumping);
@@ -407,6 +596,8 @@
 
   function showDdlDetour() {
     const detour = story.ddlDetour;
+    const nodeChanged = markVisitedNode('ddlDetour');
+    if (nodeChanged) saveProgress();
     inDetour = true;
     byId('story-kicker').textContent = `${courseName} · 支线`;
     byId('story-title').textContent = detour.title;
@@ -737,7 +928,13 @@
       if (!detourSeen && missedChoice && Object.hasOwn(story.endings, missedChoice.to)
           && Math.random() < story.ddlDetour.chance) {
         detourSeen = true;
-        afterLanding(showDdlDetour, 1100);
+        const branchChanged = unlockBranch(currentNode, missedChoice.id, 'ddlDetour');
+        if (branchChanged) saveProgress();
+        afterLanding(() => showRareEvent({
+          chance: story.ddlDetour.chance,
+          description: '落水后，一条赶专业课 DDL 的隐藏支线出现了。',
+          onContinue: showDdlDetour,
+        }), 1100);
       }
       return;
     }
@@ -755,16 +952,24 @@
     if (choice.stance) stance = choice.stance;
     let destination = choice.to;
     let roll = Math.random();
+    let triggeredVariant = null;
     for (const variant of choice.variants || []) {
       roll -= variant.chance;
       if (roll < 0) {
         destination = variant.to;
+        triggeredVariant = variant;
         break;
       }
     }
+    const mapBranchChanged = unlockBranch(currentNode, choice.id, destination);
+    if (mapBranchChanged) saveProgress();
     branchControls.replaceChildren();
     selectedChoice = null;
     completed = Object.hasOwn(story.endings, destination);
+    if (completed) {
+      const endingChanged = markVisitedNode(destination);
+      if (endingChanged) saveProgress();
+    }
     if (completed) {
       const isNew = !progress.endings.has(destination);
       progress.endings.add(destination);
@@ -772,10 +977,21 @@
       if (game.getStats().misses > 0) earned.push('missedScan');
       const newlyEarned = awardAchievements(earned);
       saveProgress();
-      afterLanding(() => showEnding(destination, isNew, newlyEarned));
+      const finishEnding = () => showEnding(destination, isNew, newlyEarned);
+      const presentEnding = () => {
+        if (triggeredVariant && triggeredVariant.chance <= 0.1) {
+          showRareEvent({ chance: triggeredVariant.chance, onContinue: finishEnding });
+        } else finishEnding();
+      };
+      afterLanding(presentEnding);
     } else {
       currentNode = destination;
-      afterLanding(() => showScene(story.nodes[destination], choice.scene));
+      const presentScene = () => {
+        if (triggeredVariant && triggeredVariant.chance <= 0.1) {
+          showRareEvent({ chance: triggeredVariant.chance, onContinue: () => showScene(story.nodes[destination], choice.scene) });
+        } else showScene(story.nodes[destination], choice.scene);
+      };
+      afterLanding(presentScene);
     }
   }
 
@@ -854,6 +1070,7 @@
       attendanceWarning.hidden = true;
       storyExit?.cancel();
       storyExit = null;
+      rareEventAction = null;
       unlockAccepted = undefined;
       stopNarration();
       cancelInput();
@@ -964,6 +1181,8 @@
     restart();
   });
   collectionButton.addEventListener('click', openCollection);
+  branchMapButton.addEventListener('click', openBranchMap);
+  rareEventContinue.addEventListener('click', dismissRareEvent);
   byId('open-achievements').addEventListener('click', openAchievements);
   for (const prefix of ['story', 'ending', 'egg']) {
     const dialog = byId(`${prefix}-dialog`);
@@ -975,6 +1194,14 @@
     restart();
   });
   endingDialog.addEventListener('cancel', (event) => event.preventDefault());
+  branchMapDialog.addEventListener('cancel', (event) => event.preventDefault());
+  rareEventDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    dismissRareEvent();
+  });
+  branchMapDialog.addEventListener('close', () => {
+    if (gameOpen && !modalOpen() && !completed) game.resume();
+  });
   endlessDialog.addEventListener('cancel', (event) => event.preventDefault());
   eggDialog.addEventListener('cancel', (event) => event.preventDefault());
   storyDialog.addEventListener('cancel', (event) => {

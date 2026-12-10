@@ -75,6 +75,7 @@
         <button id="sound-switch" class="sound-switch" type="button" role="switch" aria-label="蓄力音效" aria-checked="true">
           <span>音效</span><span class="sound-switch-track" aria-hidden="true"></span>
         </button>
+        <button id="open-branch-map" class="collection-link branch-map-link" type="button" aria-haspopup="dialog" aria-controls="branch-map-dialog">分支地图</button>
         <button id="open-collection" class="collection-link" type="button">奶蛙图鉴</button>
       </div>
     </div>
@@ -135,6 +136,40 @@
           <button id="story-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
         </div>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="rare-event-dialog" class="rare-event-dialog" aria-labelledby="rare-event-title" aria-describedby="rare-event-description">
+    <div class="rare-event-sky" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="rare-event-card">
+      <p class="rare-event-kicker">荷塘偶遇 · 稀有事件</p>
+      <span class="rare-event-seal" aria-hidden="true">✦</span>
+      <h2 id="rare-event-title">小概率事件触发！</h2>
+      <p id="rare-event-description">命运的支线悄悄打开了。</p>
+      <strong id="rare-event-chance"></strong>
+      <button id="rare-event-continue" class="button button-lime" type="button">继续剧情</button>
+    </div>
+  </dialog>
+
+  <dialog id="branch-map-dialog" class="scene-dialog branch-map-dialog" aria-labelledby="branch-map-title" aria-describedby="branch-map-summary">
+    <div class="scene-inner branch-map-sheet">
+      <header class="branch-map-header">
+        <div>
+          <p class="scene-kicker">奶蛙修身记 · 探索记录</p>
+          <h2 id="branch-map-title" class="scene-title" tabindex="-1">分支地图</h2>
+          <p id="branch-map-summary" class="branch-map-summary"></p>
+        </div>
+        <form method="dialog"><button id="close-branch-map" class="button button-scene-outline">返回游戏</button></form>
+      </header>
+      <div class="branch-map-legend" aria-label="地图图例">
+        <span><i class="legend-current"></i>当前位置</span>
+        <span><i class="legend-unlocked"></i>已解锁路线</span>
+        <span><i class="legend-hidden"></i>尚未发现</span>
+      </div>
+      <div class="branch-map-viewport" tabindex="0" aria-label="可横向滚动的故事路线图">
+        <svg id="branch-map-svg" role="img" aria-labelledby="branch-map-title branch-map-summary"></svg>
+      </div>
+      <ul id="branch-map-routes" class="visually-hidden" aria-label="已解锁路线列表"></ul>
     </div>
   </dialog>
 
