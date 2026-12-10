@@ -1,0 +1,820 @@
+(() => {
+  'use strict';
+
+  const CHARGE_DURATION = 900;
+  const MIN_DISTANCE = 25;
+  const MAX_DISTANCE = 262;
+  const RECOVERY_DELAY = 850;
+  const RECOVERY_FADE = 220;
+  const FEEDBACK_DURATION = 930;
+  const RADIUS_X = 44;
+  const RADIUS_Y = 22;
+  const CENTER_RADIUS = 0.43;
+  const TAU = Math.PI * 2;
+  const PAD_SIZE_BANDS = [
+    [0.91, 1], [0.83, 0.90], [0.75, 0.82],
+    [0.68, 0.74], [0.61, 0.67], [0.54, 0.60],
+  ];
+  const BRANCH_LAYOUTS = [
+    { left: [-80, -59], forward: [0, -193], right: [125, -88] },
+    { left: [-170, -95], forward: [0, -119], right: [120, -89] },
+    { left: [-116, -88], forward: [0, -188], right: [81, -58] },
+    { left: [-168, -107], forward: [0, -126], right: [118, -87] },
+    { left: [-81, -63], forward: [0, -197], right: [132, -89] },
+    { left: [-139, -91], forward: [0, -136], right: [169, -108] },
+  ];
+  const DIRECTION_MARKS = { left: '←', forward: '↑', right: '→' };
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const mix = (from, to, amount) => from + (to - from) * amount;
+
+  function landingQuality(radius) {
+    if (radius <= CENTER_RADIUS) return 'center';
+    return radius <= 1 ? 'edge' : 'miss';
+  }
+
+  function prng(seed) {
+    return () => {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+  }
+
+  const random = prng(1276);
+  const waterMarks = Array.from({ length: 88 }, () => ({
+    x: random(), y: random(), size: 5 + random() * 31,
+    glow: random(), phase: random() * TAU,
+  }));
+  const pondLeaves = [
+    [0.07, 0.23, 0.71, -0.2], [0.14, 0.37, 0.27, 0.7],
+    [0.09, 0.84, 0.58, -0.7], [0.17, 0.93, 0.26, 1],
+    [0.78, 0.17, 0.23, 0.4], [0.91, 0.25, 0.68, -0.9],
+    [0.82, 0.73, 0.33, 0.9], [0.94, 0.84, 0.8, 0.2],
+    [0.86, 0.92, 0.45, -0.6], [0.33, 0.14, 0.24, 1.1],
+  ];
+
+  function ellipse(ctx, x, y, rx, ry, fill, stroke, lineWidth = 1) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, TAU);
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    if (stroke) {
+      ctx.lineWidth = lineWidth;
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+    }
+  }
+
+  function leafOutline(ctx, x, y, rx, ry, angle) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, angle + 0.25, angle + TAU - 0.25);
+    ctx.lineTo(x - rx * 0.12, y + ry * 0.05);
+    ctx.closePath();
+  }
+
+  function paintLeaf(ctx, x, y, rx, ry, angle, top, rim) {
+    leafOutline(ctx, x, y, rx, ry, angle);
+    ctx.fillStyle = top;
+    ctx.fill();
+    ctx.lineWidth = 0.65;
+    ctx.strokeStyle = rim;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(244, 252, 183, .29)';
+    ctx.lineWidth = 0.73;
+    for (const spread of [-2.32, -1.58, -0.84, 0.8, 1.55, 2.25, Math.PI]) {
+      const ray = angle + spread;
+      ctx.beginPath();
+      ctx.moveTo(x - rx * 0.11, y + ry * 0.04);
+      ctx.quadraticCurveTo(
+        x + Math.cos(ray - 0.16) * rx * 0.52, y + Math.sin(ray - 0.16) * ry * 0.43,
+        x + Math.cos(ray) * rx * 0.93, y + Math.sin(ray) * ry * 0.93,
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawBlossom(ctx, x, y, size) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ellipse(ctx, 0, 4, 12, 5, 'rgba(40, 103, 86, .15)');
+    for (const [offsetX, offsetY, turn, color] of [
+      [-6, 0, -1.06, '#f6c5ac'], [6, 0, 1.06, '#f6c5ac'],
+      [-4, -3, -0.48, '#ffe0c4'], [4, -3, 0.48, '#ffe0c4'],
+      [0, -5, 0, '#fff0cf'],
+    ]) {
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.rotate(turn);
+      ellipse(ctx, 0, 0, 3.7, 7, color);
+      ctx.restore();
+    }
+    ellipse(ctx, 0, 2, 4, 2.5, '#f0bf6e');
+    ctx.restore();
+  }
+
+  const PAD_ORNAMENTS = [
+    {
+      rim: '#bfe9cb',
+      draw(ctx) {
+        for (const [x, y, size] of [[-3, -2, 3.8], [4, -1, 2.3], [1, 4, 1.7]]) {
+          ellipse(ctx, x + 0.5, y + 0.7, size, size * 0.72, 'rgba(37, 98, 74, .36)');
+          ellipse(ctx, x, y, size, size * 0.69, '#d7f5d9', '#a4d9c6', 0.55);
+          ellipse(ctx, x - size * 0.31, y - size * 0.22, size * 0.35, size * 0.18, '#fffdeb');
+        }
+      },
+    },
+    {
+      rim: '#e8d8ad',
+      draw(ctx) {
+        drawBlossom(ctx, 0, 2, 0.68);
+      },
+    },
+    {
+      rim: '#d8dace',
+      draw(ctx) {
+        ellipse(ctx, 1, 2, 7.2, 3.5, 'rgba(39, 72, 57, .21)');
+        ellipse(ctx, 3.2, 1.6, 4.1, 2.8, '#998c8c', '#c4b8a9', 0.7);
+        ellipse(ctx, -2.4, -1.3, 4.7, 3.3, '#b9aba0', '#e2d1bc', 0.9);
+        ellipse(ctx, -3.8, -2.5, 1.55, 0.65, '#eadbc6');
+      },
+    },
+    {
+      rim: '#d9eab0',
+      draw(ctx) {
+        ctx.beginPath();
+        ctx.moveTo(-4, 3.5);
+        ctx.quadraticCurveTo(-0.8, 0.5, 4.7, -4.8);
+        ctx.strokeStyle = '#367958';
+        ctx.lineWidth = 1.15;
+        ctx.stroke();
+        ellipse(ctx, 1, -2.2, 3.5, 2.6, '#cce797', '#548d61', 0.6);
+        ellipse(ctx, 4.1, 0.5, 3.4, 2.3, '#a7db8c', '#548d61', 0.6);
+        ellipse(ctx, -2.1, 1.9, 2.05, 1.3, '#e2efa6');
+      },
+    },
+    {
+      rim: '#e7dfaa',
+      draw(ctx) {
+        for (const [x, y, size] of [[-5, 1, 1.4], [-2, -4, 1.15], [1, 1, 2.7], [5, -1, 1.5], [5, 3, 1.05], [-2, 4, 0.9]]) {
+          ellipse(ctx, x, y, size, size * 0.76, '#ffe49a', '#b79853', 0.5);
+          ellipse(ctx, x - size * 0.28, y - size * 0.27, size * 0.3, size * 0.21, '#fff6c1');
+        }
+      },
+    },
+    {
+      rim: '#eed3a7',
+      draw(ctx) {
+        ellipse(ctx, 0.8, 2.3, 6.6, 3.4, 'rgba(62, 77, 54, .24)');
+        ellipse(ctx, -4.2, -0.3, 2.55, 2.55, '#453d3e');
+        ellipse(ctx, 1.2, 0, 5.4, 3.85, '#e88869', '#a95b63', 0.8);
+        for (const [x, y] of [[-0.7, -1.7], [1, 1.65], [3.6, -0.4]]) {
+          ellipse(ctx, x, y, 0.92, 0.82, '#573f48');
+        }
+        ellipse(ctx, 1.8, -2.2, 1.25, 0.42, '#ffb797');
+      },
+    },
+  ];
+
+  function makeOrnament(excluded = []) {
+    const next = prng(Math.floor(Math.random() * 4294967296));
+    const options = PAD_ORNAMENTS.filter(ornament => !excluded.includes(ornament));
+    return {
+      style: options[Math.floor(next() * options.length)],
+      x: mix(26.5, 28.5, next()),
+      y: mix(10, 12, next()) * (next() < 0.5 ? -1 : 1),
+      turn: mix(-0.35, 0.35, next()),
+      size: mix(0.9, 1.15, next()),
+    };
+  }
+
+  function drawOrnament(ctx, ornament, leafAngle) {
+    ctx.save();
+    leafOutline(ctx, 0, 0, RADIUS_X, RADIUS_Y, leafAngle);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.rect(RADIUS_X * CENTER_RADIUS + 1, -RADIUS_Y, RADIUS_X, RADIUS_Y * 2);
+    ctx.clip();
+    ctx.translate(ornament.x, ornament.y);
+    ctx.rotate(ornament.turn);
+    ctx.scale(ornament.size, ornament.size);
+    ornament.style.draw(ctx);
+    ctx.restore();
+  }
+
+  class FrogJump {
+    constructor(canvas, options = {}) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.onScore = options.onScore ?? (() => {});
+      this.onState = options.onState ?? (() => {});
+      this.onCharge = options.onCharge ?? (() => {});
+      this.onLanding = options.onLanding ?? (() => {});
+      this.endless = false;
+      this.active = true;
+      this.best = 0;
+      this.frame = null;
+      this.previousTime = null;
+      this.sceneTime = 0;
+      this.width = 0;
+      this.height = 0;
+      this.ratio = 1;
+      this.sprite = new Image();
+      this.sprite.onload = () => this.draw();
+      this.sprite.src = 'assets/frog.webp';
+      this.animate = this.animate.bind(this);
+      this.resize = this.resize.bind(this);
+      this.reset();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.observer = new ResizeObserver(this.resize);
+        this.observer.observe(canvas);
+      } else {
+        window.addEventListener('resize', this.resize);
+      }
+      this.resize();
+      this.frame = requestAnimationFrame(this.animate);
+    }
+
+    reset() {
+      this.stats = {
+        attempts: 0, hits: 0, centerHits: 0, edgeHits: 0, misses: 0,
+        precisionTotal: 0, peakPrecision: 0,
+      };
+      this.paused = false;
+      this.currentPad = { x: 0, y: 0, rx: RADIUS_X, ry: RADIUS_Y, ornament: makeOrnament() };
+      this.branches = [];
+      this.branchDesigns = new Map();
+      this.selectedBranch = null;
+      this.score = 0;
+      this.chargeStarted = null;
+      this.charge = -1;
+      this.squash = 0;
+      this.flight = null;
+      this.landing = 0;
+      this.splash = null;
+      this.recoveryFade = 0;
+      this.feedback = null;
+      this.ripples = [];
+      this.frog = { x: 0, y: 0, lift: 0 };
+      this.camera = { x: 0, y: 0 };
+      this.changeState('ready');
+      this.onScore(this.score, this.best);
+      this.updateCharge(0);
+      this.draw();
+    }
+
+    setEndless(enabled) {
+      this.endless = Boolean(enabled);
+      this.draw();
+    }
+
+    setBranches(list, { clearLandingFeedback = false } = {}) {
+      if (!Array.isArray(list) || this.flight || this.splash || this.chargeStarted !== null) return false;
+      const layout = BRANCH_LAYOUTS[this.score % BRANCH_LAYOUTS.length];
+      const [minSize, maxSize] = PAD_SIZE_BANDS[Math.min(this.score, PAD_SIZE_BANDS.length - 1)];
+      const branches = [];
+      for (const candidate of list) {
+        if (!candidate || candidate.id == null || !Object.hasOwn(layout, candidate.direction) ||
+          branches.some(branch => branch.id === candidate.id || branch.direction === candidate.direction)) continue;
+        const { id, label, direction } = candidate;
+        const [dx, dy] = layout[direction];
+        if (!this.branchDesigns.has(direction)) {
+          const used = [
+            this.currentPad.ornament.style,
+            ...Array.from(this.branchDesigns.values(), design => design.ornament.style),
+          ];
+          this.branchDesigns.set(direction, {
+            size: mix(minSize, maxSize, Math.random()),
+            ornament: makeOrnament(used),
+          });
+        }
+        const { size, ornament } = this.branchDesigns.get(direction);
+        branches.push({
+          id, label, direction,
+          x: this.currentPad.x + dx, y: this.currentPad.y + dy,
+          rx: RADIUS_X * size, ry: RADIUS_Y * size, ornament,
+        });
+      }
+      this.branches = branches;
+      this.selectedBranch = null;
+      if (clearLandingFeedback) {
+        this.feedback = null;
+        this.ripples = [];
+      }
+      this.frameCamera(0);
+      this.draw();
+      return true;
+    }
+
+    selectBranch(id) {
+      if (this.paused || this.flight || this.splash || this.chargeStarted !== null) return false;
+      const branch = this.branches.find(option => option.id === id);
+      if (!branch && id !== null) return false;
+      this.selectedBranch = branch ?? null;
+      this.draw();
+      return true;
+    }
+
+    getStats() {
+      return { ...this.stats };
+    }
+
+    pause() {
+      if (this.paused) return;
+      this.paused = true;
+      this.cancel();
+    }
+
+    resume() {
+      if (!this.paused) return;
+      this.paused = false;
+      this.previousTime = null;
+    }
+
+    setActive(active) {
+      if (this.active === active) return;
+      this.active = active;
+      this.previousTime = null;
+      if (active) {
+        this.resize();
+        this.frame = requestAnimationFrame(this.animate);
+      } else {
+        this.cancel();
+        cancelAnimationFrame(this.frame);
+        this.frame = null;
+      }
+    }
+
+    press() {
+      if (!this.active || this.paused || this.flight || this.splash ||
+        !this.selectedBranch || this.chargeStarted !== null) return false;
+      this.chargeStarted = performance.now();
+      this.updateCharge(0);
+      if (this.state === 'ready') this.changeState('playing');
+      return true;
+    }
+
+    release() {
+      if (!this.active || this.chargeStarted === null) return false;
+      const power = this.readPower(performance.now());
+      const destination = this.predictedLanding(power);
+      const radius = this.landingRadius(destination);
+      const quality = landingQuality(radius);
+      const precision = quality === 'miss' ? 0 : Math.round(100 - 35 * radius);
+      const { x, y } = this.frog;
+      const branch = this.selectedBranch;
+      this.chargeStarted = null;
+      this.updateCharge(0);
+      this.flight = {
+        start: { x, y }, end: destination, branch, quality, precision, elapsed: 0,
+        duration: mix(380, 620, power),
+        height: mix(34, 92, power) - Math.max(0, Math.abs(destination.y - y) - 100) * 0.19,
+      };
+      return true;
+    }
+
+    cancel() {
+      this.chargeStarted = null;
+      this.updateCharge(0);
+      this.draw();
+    }
+
+    destroy() {
+      this.setActive(false);
+      this.observer?.disconnect();
+      window.removeEventListener('resize', this.resize);
+      this.sprite.onload = null;
+    }
+
+    readPower(now) {
+      if (this.chargeStarted === null) return 0;
+      const time = clamp((now - this.chargeStarted) / CHARGE_DURATION, 0, 1);
+      return 0.22 * time + 0.78 * time ** 1.65;
+    }
+
+    updateCharge(power) {
+      this.power = power;
+      const amount = Math.round(power * 100);
+      if (amount === this.charge) return;
+      this.charge = amount;
+      this.onCharge(amount);
+    }
+
+    changeState(state) {
+      this.state = state;
+      this.onState(state);
+    }
+
+    predictedLanding(power) {
+      const current = this.frog;
+      const next = this.selectedBranch;
+      const dx = next.x - current.x;
+      const dy = next.y - current.y;
+      const distance = mix(MIN_DISTANCE, MAX_DISTANCE, power) / Math.hypot(dx, dy);
+      return { x: current.x + dx * distance, y: current.y + dy * distance };
+    }
+
+    landingRadius(point) {
+      const next = this.selectedBranch;
+      return Math.hypot((point.x - next.x) / next.rx, (point.y - next.y) / next.ry);
+    }
+
+    resize() {
+      const { width, height } = this.canvas.getBoundingClientRect();
+      if (!width || !height) return;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      if (width === this.width && height === this.height && ratio === this.ratio) return;
+      this.width = width;
+      this.height = height;
+      this.ratio = ratio;
+      this.canvas.width = Math.round(width * ratio);
+      this.canvas.height = Math.round(height * ratio);
+      this.frameCamera(0);
+      this.draw();
+    }
+
+    animate(now) {
+      if (!this.active) return;
+      if (!this.paused) {
+        const elapsed = this.previousTime === null ? 0 : Math.min(48, now - this.previousTime);
+        this.previousTime = now;
+        this.sceneTime += elapsed;
+        this.update(elapsed, now);
+        this.draw();
+      }
+      if (this.active) this.frame = requestAnimationFrame(this.animate);
+    }
+
+    update(elapsed, now) {
+      if (this.chargeStarted !== null) this.updateCharge(this.readPower(now));
+      const squashTarget = Math.sin(Math.sqrt(this.power) * Math.PI / 2);
+      this.squash = mix(this.squash, squashTarget, 1 - Math.exp(-elapsed / 68));
+      this.landing = Math.max(0, this.landing - elapsed);
+      this.recoveryFade = Math.max(0, this.recoveryFade - elapsed);
+      this.ripples = this.ripples.filter(ripple => {
+        ripple.age += elapsed;
+        return ripple.age < ripple.duration;
+      });
+      if (this.feedback) {
+        this.feedback.age += elapsed;
+        if (this.feedback.age >= FEEDBACK_DURATION) this.feedback = null;
+      }
+      if (this.splash) {
+        this.splash.age += elapsed;
+        if (this.splash.age >= RECOVERY_DELAY) {
+          this.frog = { ...this.splash.start, lift: 0 };
+          this.splash = null;
+          this.recoveryFade = RECOVERY_FADE;
+          this.landing = 190;
+          this.changeState('playing');
+        }
+      }
+
+      if (this.flight) {
+        const flight = this.flight;
+        flight.elapsed += elapsed;
+        const time = clamp(flight.elapsed / flight.duration, 0, 1);
+        this.frog.x = mix(flight.start.x, flight.end.x, time);
+        this.frog.y = mix(flight.start.y, flight.end.y, time);
+        this.frog.lift = flight.height * 4 * time * (1 - time);
+        if (time === 1) this.finishFlight(flight);
+      }
+
+      this.frameCamera(1 - Math.exp(-elapsed / 155));
+    }
+
+    sceneScale() {
+      return Math.min(this.width / 475, this.height / 320);
+    }
+
+    frameCamera(amount) {
+      const scale = this.sceneScale();
+      if (scale === 0) return;
+      const viewWidth = this.width / scale;
+      const viewHeight = this.height / scale;
+      const positions = [this.currentPad, ...this.branches];
+      const left = Math.min(...positions.map(pad => pad.x - pad.rx));
+      const right = Math.max(...positions.map(pad => pad.x + pad.rx));
+      const top = Math.min(...positions.map(pad => pad.y - pad.ry));
+      // Keep the whole choice visible during the pan to the landed leaf.
+      this.camera.x = clamp(
+        mix(this.camera.x, (left + right) / 2, amount),
+        right + 12 - viewWidth / 2,
+        left - 12 + viewWidth / 2,
+      );
+      this.camera.y = clamp(
+        mix(this.camera.y, this.currentPad.y, amount),
+        this.currentPad.y + this.currentPad.ry + 18 - viewHeight * 0.31,
+        top - 18 + viewHeight * 0.69,
+      );
+    }
+
+    finishFlight(flight) {
+      const { branch, quality, precision, end: { x, y } } = flight;
+      const name = branch.label;
+      const hit = quality !== 'miss';
+      this.flight = null;
+      this.stats.attempts += 1;
+      this.stats.precisionTotal += precision;
+      this.stats.peakPrecision = Math.max(this.stats.peakPrecision, precision);
+      this.feedback = { x, y, quality, precision, name, age: 0 };
+      if (hit) {
+        this.score += 1;
+        this.stats.hits += 1;
+        this.stats[quality === 'center' ? 'centerHits' : 'edgeHits'] += 1;
+        this.best = Math.max(this.best, this.score);
+        this.landing = 265;
+        const { rx, ry, ornament } = branch;
+        this.currentPad = { x: branch.x, y: branch.y, rx, ry, ornament };
+        this.branches = [];
+        this.branchDesigns.clear();
+        this.selectedBranch = null;
+        this.ripples.push({ x, y, age: 0, duration: 670, size: 1 });
+        this.onScore(this.score, this.best);
+      } else {
+        this.stats.misses += 1;
+        this.splash = { x, y, start: flight.start, age: 0 };
+        this.ripples.push({ x, y, age: 0, duration: 910, size: 1.45 });
+        this.changeState('retrying');
+      }
+      this.onLanding({ hit, quality, precision, branchId: branch.id, name, score: this.score, x, y });
+    }
+
+    draw() {
+      if (!this.ctx || !this.width || !this.height) return;
+      const { ctx, width, height, ratio } = this;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      this.drawPond();
+
+      const scale = this.sceneScale();
+      ctx.save();
+      ctx.translate(width / 2, height * 0.69);
+      ctx.scale(scale, scale);
+      ctx.translate(-this.camera.x, -this.camera.y);
+
+      for (const branch of this.branches) this.drawPad(branch);
+      this.drawPad(this.currentPad);
+      this.drawRipples();
+      if (this.chargeStarted !== null) this.drawAim();
+      if (this.splash) {
+        this.drawSplash();
+      } else {
+        this.drawFrog();
+      }
+      if (this.feedback) this.drawFeedback(scale);
+      ctx.restore();
+    }
+
+    drawPond() {
+      const { ctx, width, height } = this;
+      const time = this.sceneTime / 1000;
+      const pond = ctx.createLinearGradient(0, 0, width * 0.94, height);
+      pond.addColorStop(0, '#e0f0cf');
+      pond.addColorStop(0.45, '#a8d1b0');
+      pond.addColorStop(1, '#78b3a5');
+      ctx.fillStyle = pond;
+      ctx.fillRect(0, 0, width, height);
+
+      const sunlight = ctx.createRadialGradient(width * 0.24, height * 0.03, 0, width * 0.24, height * 0.03, Math.max(width * 0.58, height));
+      sunlight.addColorStop(0, 'rgba(255, 249, 210, .82)');
+      sunlight.addColorStop(0.62, 'rgba(247, 250, 216, .13)');
+      sunlight.addColorStop(1, 'rgba(247, 250, 216, 0)');
+      ctx.fillStyle = sunlight;
+      ctx.fillRect(0, 0, width, height);
+
+      ctx.lineCap = 'round';
+      for (const mark of waterMarks) {
+        const x = mark.x * width;
+        const y = mark.y * height;
+        const wave = (Math.sin(time * 0.95 + mark.phase) + 1) / 2;
+        const alpha = 0.095 + wave * 0.18 * mark.glow;
+        if (mark.glow > 0.77) {
+          ellipse(ctx, x, y, 1.8 + mark.size * 0.045, 1, `rgba(255, 255, 230, ${alpha * 1.9})`);
+          continue;
+        }
+        ctx.beginPath();
+        ctx.moveTo(x - mark.size * 0.5, y);
+        ctx.quadraticCurveTo(x, y - wave * 3.5, x + mark.size * 0.5, y);
+        ctx.lineWidth = mark.glow > 0.4 ? 1.45 : 0.75;
+        ctx.strokeStyle = `rgba(255, 255, 232, ${alpha})`;
+        ctx.stroke();
+      }
+
+      const detailScale = clamp(Math.min(width / 550, height / 300), 0.64, 1.55);
+      for (const [index, [x, y, size, angle]] of pondLeaves.entries()) {
+        const leafSize = size * detailScale;
+        const left = width * x + Math.sin(time * 0.38 + index) * 2;
+        const top = height * y + Math.sin(time * 0.66 + index) * 2;
+        ellipse(ctx, left, top + 3, 42 * leafSize, 20 * leafSize, null, 'rgba(235, 252, 222, .34)');
+        ellipse(ctx, left + 1, top + 3, 30 * leafSize, 14 * leafSize, 'rgba(52, 116, 97, .13)');
+        paintLeaf(ctx, left, top, 35 * leafSize, 17 * leafSize, angle, 'rgba(83, 150, 103, .43)', 'rgba(208, 241, 183, .48)');
+        if (index % 4 === 0 || index === 8) {
+          drawBlossom(ctx, left - 8 * leafSize, top, leafSize * 0.78);
+        }
+      }
+    }
+
+    drawPad(pad) {
+      const { ctx } = this;
+      const current = pad === this.currentPad;
+      const selected = pad === this.selectedBranch;
+      const bend = current ? this.landing / 68 : 0;
+      const angle = pad.x < 0 ? -0.1 : 0.1;
+
+      ctx.save();
+      ctx.translate(pad.x, pad.y + bend);
+      ctx.scale(pad.rx / RADIUS_X, pad.ry / RADIUS_Y);
+      ellipse(ctx, 0, 17, RADIUS_X + 15, RADIUS_Y + 3, 'rgba(47, 104, 83, .11)');
+      ellipse(ctx, 0, 17, RADIUS_X + 20, RADIUS_Y + 5, null, 'rgba(241, 253, 224, .26)', 1);
+      leafOutline(ctx, 0, 8, RADIUS_X, RADIUS_Y, angle);
+      const edge = ctx.createLinearGradient(-RADIUS_X, 0, RADIUS_X, 24);
+      edge.addColorStop(0, '#397a5a');
+      edge.addColorStop(0.5, '#60986b');
+      edge.addColorStop(1, '#286f5b');
+      ctx.fillStyle = edge;
+      ctx.fill();
+
+      const surface = ctx.createLinearGradient(-31, -20, 21, 25);
+      surface.addColorStop(0, selected ? '#e1e99e' : '#b4d88c');
+      surface.addColorStop(0.58, selected ? '#97bf6b' : '#80b978');
+      surface.addColorStop(1, '#589b6b');
+      paintLeaf(ctx, 0, 0, RADIUS_X, RADIUS_Y, angle, surface, selected ? '#ffefaa' : pad.ornament.style.rim);
+
+      ellipse(ctx, -21, -10, 2.1, 1.1, 'rgba(255,255,215,.65)');
+      ellipse(ctx, -16, -13, 1.15, 0.75, 'rgba(255,255,215,.48)');
+      ellipse(ctx, 17, 13, 1.1, 0.68, 'rgba(255,255,215,.45)');
+      drawOrnament(ctx, pad.ornament, angle);
+      if (!current) {
+        if (!this.endless) this.drawBranchMark(-25, 2, DIRECTION_MARKS[pad.direction], selected);
+        if (selected) this.drawTarget(0, 0);
+      }
+      ctx.restore();
+    }
+
+    drawBranchMark(x, y, label, selected) {
+      const { ctx } = this;
+      ellipse(ctx, x, y, 9, 8, selected ? '#fff2bf' : '#d6e9b8', 'rgba(49, 105, 73, .25)');
+      ctx.fillStyle = '#315942';
+      ctx.font = 'bold 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y);
+    }
+
+    drawTarget(x, y) {
+      const { ctx } = this;
+      const wave = (Math.sin(this.sceneTime / 280) + 1) / 2;
+      ellipse(ctx, x, y, RADIUS_X * CENTER_RADIUS, RADIUS_Y * CENTER_RADIUS,
+        'rgba(253, 252, 207, .13)', 'rgba(255, 253, 220, .94)', 1.45);
+      ellipse(ctx, x, y - 0.5, 3, 1.6, '#fff3a9');
+      ctx.beginPath();
+      ctx.moveTo(x, y - 30 - wave * 3);
+      ctx.lineTo(x + 3, y - 25 - wave * 3);
+      ctx.lineTo(x, y - 20 - wave * 3);
+      ctx.lineTo(x - 3, y - 25 - wave * 3);
+      ctx.closePath();
+      ctx.fillStyle = '#fff7ce';
+      ctx.fill();
+    }
+
+    drawAim() {
+      const { ctx } = this;
+      const { power } = this;
+      const target = this.predictedLanding(power);
+      const distance = Math.hypot(target.x - this.frog.x, target.y - this.frog.y);
+      const amount = Math.floor(distance / 15);
+      for (let index = 2; index < amount; index += 1) {
+        const step = index / amount;
+        const x = mix(this.frog.x, target.x, step);
+        const y = mix(this.frog.y, target.y, step) - Math.sin(Math.PI * step) * (12 + power * 42);
+        ellipse(ctx, x, y, 1.8, 1.65, 'rgba(255, 250, 218, .72)');
+      }
+      const quality = landingQuality(this.landingRadius(target));
+      const marker = { center: '#fcffe6', edge: '#fff0ae', miss: '#ffe6d6' }[quality];
+      const guideScale = Math.max(0.72, this.selectedBranch.rx / RADIUS_X);
+      ellipse(ctx, target.x, target.y, 7 * guideScale, 3.8 * guideScale, 'rgba(255, 247, 185, .42)', marker, 1.4);
+      ellipse(ctx, target.x, target.y, 2.1 * guideScale, 1.25 * guideScale, marker);
+    }
+
+    drawFeedback(scale) {
+      const { ctx, feedback, camera } = this;
+      const { age, quality, precision, name } = feedback;
+      const missed = quality === 'miss';
+      const label = { center: '中心命中', edge: '擦边落地', miss: '落水，原地重跳' }[quality];
+      const characters = Array.from(String(name ?? ''));
+      const title = characters.length > 10 ? `${characters.slice(0, 10).join('')}…` : characters.join('');
+      const details = `${precision} 分 · ${label}`;
+      const text = this.endless || missed || !title ? details : `${title} · ${details}`;
+      ctx.save();
+      ctx.font = '700 15px "Microsoft YaHei", "PingFang SC", sans-serif';
+      const width = ctx.measureText(text).width + 30;
+      const height = 34;
+      const fade = Math.min(age / 90, (FEEDBACK_DURATION - age) / 250, 1);
+      const jump = Math.sin(Math.min(1, age / 330) * Math.PI) * 9;
+      const left = camera.x - this.width / (2 * scale);
+      const right = left + this.width / scale;
+      const top = camera.y - this.height * 0.69 / scale;
+      const x = clamp(feedback.x, left + width / 2 + 8, right - width / 2 - 8);
+      const y = Math.max(top + height / 2 + 8, feedback.y - (missed ? 34 : 79) - jump - age / 68);
+      const ink = { center: '#214f38', edge: '#6e501d', miss: '#754738' }[quality];
+      const fill = { center: '#fffde6', edge: '#fff2c7', miss: '#fff0e5' }[quality];
+      ctx.globalAlpha = fade;
+      ctx.translate(x, y);
+      ctx.beginPath();
+      ctx.roundRect(-width / 2, -height / 2, width, height, 17);
+      ctx.fillStyle = fill;
+      ctx.shadowColor = 'rgba(36, 77, 49, .19)';
+      ctx.shadowBlur = 9;
+      ctx.shadowOffsetY = 3;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = ink;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 0, 0);
+      ctx.restore();
+    }
+
+    drawFrog() {
+      const { ctx, frog, flight, squash } = this;
+      const compression = this.landing / 265;
+      const airborne = Boolean(flight);
+      const stretch = airborne ? Math.sin(Math.PI * clamp(flight.elapsed / (flight.duration * 0.36), 0, 1)) : 0;
+      const time = this.sceneTime / 500;
+      ellipse(ctx, frog.x, frog.y + 1.5, 21 + squash * 11 - (airborne ? 4 : 0), 7,
+        `rgba(30, 66, 45, ${airborne ? 0.13 : 0.24})`);
+      ctx.save();
+      ctx.translate(frog.x, frog.y - frog.lift);
+      if (airborne) ctx.rotate(clamp((flight.end.x - flight.start.x) * 0.001, -0.09, 0.09));
+      ctx.globalAlpha = 1 - 0.45 * this.recoveryFade / RECOVERY_FADE;
+      ctx.scale(
+        1 + squash * 0.68 + compression * 0.12 - stretch * 0.10,
+        1 - squash * 0.57 - compression * 0.19 + stretch * 0.20,
+      );
+      const spriteHeight = 69 + Math.sin(time) * (airborne ? 0 : 0.9);
+      if (this.sprite.complete && this.sprite.naturalWidth) {
+        const spriteWidth = spriteHeight * this.sprite.naturalWidth / this.sprite.naturalHeight;
+        ctx.drawImage(this.sprite, -spriteWidth * 0.43, -spriteHeight - 1, spriteWidth, spriteHeight);
+      } else {
+        this.drawFallbackFrog();
+      }
+      ctx.restore();
+    }
+
+    drawFallbackFrog() {
+      const { ctx } = this;
+      const yellow = ctx.createLinearGradient(0, -62, 16, 0);
+      yellow.addColorStop(0, '#ffe782');
+      yellow.addColorStop(1, '#df9b2f');
+      ellipse(ctx, -11, -4, 15, 5, '#d39535');
+      ellipse(ctx, 14, -4, 15, 5, '#d39535');
+      ellipse(ctx, 0, -23, 26, 22, yellow);
+      ellipse(ctx, 0, -15, 17, 13, '#ffe6a1');
+      ellipse(ctx, 0, -42, 23, 21, yellow);
+      for (const x of [-12, 12]) {
+        ellipse(ctx, x, -48, 7, 8, '#85a45f');
+        ellipse(ctx, x + 0.5, -48, 4.1, 5.1, '#243728');
+        ellipse(ctx, x - 1, -50, 1.2, 1.4, '#fff7d9');
+      }
+      ctx.beginPath();
+      ctx.moveTo(-5, -34);
+      ctx.quadraticCurveTo(0, -30, 7, -34);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#99632d';
+      ctx.stroke();
+    }
+
+    drawRipples() {
+      const { ctx } = this;
+      for (const ripple of this.ripples) {
+        const time = ripple.age / ripple.duration;
+        const size = ripple.size * (12 + time * 51);
+        ellipse(ctx, ripple.x, ripple.y + 7, size, size * 0.39, null, `rgba(250, 254, 226, ${0.63 * (1 - time)})`, 1.7);
+        ellipse(ctx, ripple.x, ripple.y + 7, size * 0.78, size * 0.3, null, `rgba(242, 253, 222, ${0.38 * (1 - time)})`);
+      }
+    }
+
+    drawSplash() {
+      const { ctx, splash } = this;
+      if (splash.age > 650) return;
+      const time = splash.age / 650;
+      ctx.save();
+      ctx.globalAlpha = 0.85 * (1 - time);
+      for (let index = 0; index < 9; index += 1) {
+        const angle = index / 9 * TAU;
+        const x = splash.x + Math.cos(angle) * time * (40 + index * 2.1);
+        const jump = 4 * time * (1 - time) * (17 + index * 2.7);
+        const y = splash.y + Math.sin(angle) * time * 19 - jump;
+        ellipse(ctx, x, y, 2.25, 3.3, '#f4fadc');
+      }
+      ctx.restore();
+    }
+  }
+
+  window.FrogJump = FrogJump;
+})();

@@ -1,0 +1,1013 @@
+(() => {
+  const story = window.FrogStory;
+  const courseName = '大学生思想文化素养';
+  const directions = {
+    left: { arrow: '←', name: '左侧' },
+    forward: { arrow: '↑', name: '前方' },
+    right: { arrow: '→', name: '右侧' },
+  };
+  const courseTopics = ['文以载道', '凝道成德', '修身为本', '家国情怀', '法者法之端', '科技与人文', '审美与境界', '道并行而不相悖'];
+  const eggLines = ['经过你持续不断的努力', '你成功翘掉了所有课程', '不过我相信你只是“我没扫码”而已啦~'];
+  const eggCueDurations = [4400, 5000, 5800];
+  const lineFade = [
+    { opacity: 0, transform: 'translateY(12px)', offset: 0, easing: 'ease-out' },
+    { opacity: 1, transform: 'translateY(0)', offset: .19 },
+    { opacity: 1, transform: 'translateY(0)', offset: .87, easing: 'ease-in' },
+    { opacity: 0, transform: 'translateY(-5px)', offset: 1 },
+  ];
+  const precisionGrades = [
+    {
+      minimum: 92, grade: 'S',
+      lines: ['沉默片刻之后', '荷叶决定聘你当落点质检员'],
+      farewell: '愿你核对 AI 给的参考文献，也像踩荷叶中心一样有准头。',
+    },
+    {
+      minimum: 80, grade: 'A',
+      lines: ['荷塘把录像倒回去看了一遍', '好几跳都稳得让奶蛙想鼓掌'],
+      farewell: '愿你在组里像跳荷叶一样，拿得准主意，也留得出余地。',
+    },
+    {
+      minimum: 65, grade: 'B',
+      lines: ['荷塘看了你的落点', '有几步差点滑走，好在你站稳了'],
+      farewell: '愿你下次卡住时早点喊组员帮忙，省下的时间够再跳三片荷叶。',
+    },
+    {
+      minimum: 0, grade: 'C',
+      lines: ['不管怎么样', '你的跳一跳技术确实还得练'],
+      farewell: '愿你下次大胆重来。小组作业可以改稿，奶蛙落水也有重跳键。',
+    },
+  ];
+  const filmShots = {
+    chat: ['chat-phone', 'campus-evening', 'group-chat-vote', 'dorm-night', 'poll-classroom'],
+    vote: ['group-chat-vote', 'poll-classroom', 'team-table', 'chat-phone', 'campus-evening'],
+    roles: ['team-table', 'branch-wall', 'coding-lab', 'print-lab', 'poster-board'],
+    plan: ['branch-wall', 'planning-notes', 'team-table', 'group-chat-vote', 'dorm-night'],
+    code: ['coding-lab', 'debug-projection', 'team-table', 'review-library', 'dorm-night'],
+    poster: ['print-lab', 'poster-print', 'night-exhibition', 'poster-board', 'review-library', 'dorm-night'],
+    egg: ['dorm-night', 'chat-phone', 'campus-evening'],
+  };
+  const gameHash = 'frog-jump';
+  const endlessHash = 'endless';
+  const storageKey = 'culture-hall-progress-v2';
+  const byId = (id) => document.getElementById(id);
+  const intro = byId('welcome-intro');
+  const header = document.querySelector('.site-header');
+  const home = byId('home-view');
+  const homeCollection = byId('home-collection');
+  const startGame = byId('start-game');
+  const startEndless = byId('start-endless');
+  const gamePage = byId('game-view');
+  const canvas = byId('game-canvas');
+  const jump = byId('jump');
+  const soundSwitch = byId('sound-switch');
+  const chargeAudio = new window.ChargeAudio();
+  const goal = byId('game-goal');
+  const announcement = byId('game-announcement');
+  const branchControls = byId('branch-controls');
+  const storyDialog = byId('story-dialog');
+  const endingDialog = byId('ending-dialog');
+  const eggDialog = byId('egg-dialog');
+  const endlessDialog = byId('endless-dialog');
+  const unlockDialog = byId('unlock-dialog');
+  const collection = byId('frog-collection');
+  const collectionButton = byId('open-collection');
+  const achievementsDialog = byId('achievements-dialog');
+  const attendanceWarning = byId('attendance-warning');
+  const ddlOptions = byId('ddl-options');
+  const eggArt = byId('egg-art');
+  const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, unlockDialog];
+  const unlockEffects = new window.CollectibleFX(byId('unlock-particles'));
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const progress = readProgress();
+  const shotPositions = new Map();
+  const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+
+  let game;
+  let gameOpen = false;
+  let mode = 'story';
+  let runScore = 0;
+  let activeInput = null;
+  let introTimer;
+  let cutTimer = null;
+  let currentNode = story.start;
+  let stance;
+  let choices = [];
+  let selectedChoice = null;
+  let completed = false;
+  let retrying = false;
+  let narration = null;
+  let lastShot;
+  let storyExit = null;
+  let unlockAccepted;
+  let reportTimer;
+  let attendanceTimer;
+  let detourSeen = false;
+  let inDetour = false;
+
+  function readProgress() {
+    try {
+      const record = JSON.parse(localStorage.getItem(storageKey));
+      const endings = new Set(Array.isArray(record?.endings) ? record.endings.filter((id) => Object.hasOwn(story.endings, id)) : []);
+      const achievements = new Set(Array.isArray(record?.achievements)
+        ? record.achievements.filter((id) => Object.hasOwn(story.achievements, id)) : []);
+      for (const id of endings) for (const earned of story.endings[id].achievements) achievements.add(earned);
+      return {
+        best: Number.isSafeInteger(record?.best) && record.best > 0 ? record.best : 0,
+        endlessBest: Number.isSafeInteger(record?.endlessBest) && record.endlessBest > 0 ? record.endlessBest : 0,
+        collectionScore: Number.isInteger(record?.collectionScore) && record.collectionScore >= 90 && record.collectionScore <= 100
+          ? record.collectionScore : 0,
+        endings,
+        achievements,
+        laugh: record?.laugh === true,
+        soundEnabled: record?.soundEnabled !== false,
+      };
+    } catch {
+      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), laugh: false, soundEnabled: true };
+    }
+  }
+
+  function saveProgress() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({
+        ...progress,
+        endings: [...progress.endings],
+        achievements: [...progress.achievements],
+      }));
+    } catch {
+      // The current page still retains progress if browser storage is unavailable.
+    }
+  }
+
+  function updateScore(score) {
+    runScore = score;
+    const record = mode === 'endless' ? 'endlessBest' : 'best';
+    if (score > progress[record]) {
+      progress[record] = score;
+      saveProgress();
+    }
+    byId('score').textContent = score;
+    byId('best').textContent = progress[record];
+  }
+
+  function modalOpen() {
+    return dialogs.some((dialog) => dialog.open);
+  }
+
+  function showModal(dialog) {
+    cancelInput();
+    if (gameOpen) game.pause();
+    dialog.showModal();
+  }
+
+  function showUnlock({ title, mark, theme, description, image, replay = false, actionLabel, onAccept }) {
+    unlockAccepted = onAccept;
+    unlockDialog.dataset.theme = theme;
+    byId('unlock-kicker').textContent = replay ? '图鉴重播' : '图鉴解锁';
+    byId('unlock-close').textContent = actionLabel || (replay ? '返回' : '收下图鉴');
+    byId('unlock-title').textContent = title;
+    byId('unlock-mark').textContent = mark;
+    byId('unlock-description').textContent = description;
+    byId('unlock-art').src = image;
+    showModal(unlockDialog);
+    unlockEffects.play(theme);
+  }
+
+  function storyBeats(text) {
+    return text.split(/\n\s*\n/).flatMap((block) => {
+      const sentences = block.match(/[^。！？!?]+(?:[。！？!?]+[”’」』》）)]*|$)/g) || [block];
+      return sentences.map((sentence) => sentence.trim()).filter(Boolean);
+    });
+  }
+
+  function storyLines(text) {
+    const lines = [];
+    const lineLimit = Math.min(24, Math.max(14, Math.floor((window.innerWidth - 40) / 23)));
+    for (const beat of storyBeats(text)) {
+      let characters = Array.from(beat);
+      while (characters.length > lineLimit) {
+        let boundary = lineLimit;
+        for (let index = lineLimit - 1; index >= Math.floor(lineLimit / 2); index -= 1) {
+          if (/[，、；：]/.test(characters[index])) {
+            boundary = index + 1;
+            break;
+          }
+        }
+        if (/[a-z\d]/i.test(characters[boundary] || '')) {
+          let wordStart = boundary;
+          while (/[a-z\d]/i.test(characters[wordStart - 1] || '')) wordStart -= 1;
+          if (wordStart >= Math.floor(lineLimit / 2)) boundary = wordStart;
+        }
+        while (/[，。？！、；：”’」』》）]/.test(characters[boundary] || '')) boundary += 1;
+        if (/[“‘「『《（]/.test(characters[boundary - 1] || '')) boundary -= 1;
+        lines.push(characters.slice(0, boundary).join('').trim());
+        characters = characters.slice(boundary);
+      }
+      if (characters.length) lines.push(characters.join('').trim());
+    }
+    return lines.filter(Boolean);
+  }
+
+  function sceneMood() {
+    if (currentNode.startsWith('planning')) return 'plan';
+    if (currentNode.startsWith('coding')) return 'code';
+    if (currentNode.startsWith('poster')) return 'poster';
+    if (currentNode === 'roles' || currentNode === 'vote') return currentNode;
+    return 'chat';
+  }
+
+  function filmSource(shot) {
+    return window.StoryArtwork?.[shot] || `assets/scenes/${shot}.webp`;
+  }
+
+  function changeFilmShot(current) {
+    const mood = current.dialog.dataset.scene;
+    if (mood === 'egg' && current.index === 1) return;
+    const pool = filmShots[mood];
+    let position = shotPositions.get(mood) || 0;
+    if (pool[position % pool.length] === lastShot) position += 1;
+    const shot = pool[position % pool.length];
+    shotPositions.set(mood, position + 1);
+    lastShot = shot;
+
+    const visible = current.frames.find((frame) => frame.hasAttribute('data-visible'));
+    const incoming = current.frames.find((frame) => frame !== visible);
+    const beat = current.index;
+    incoming.src = filmSource(shot);
+    incoming.dataset.shot = shot;
+    function showFrame() {
+      if (narration !== current || !current.dialog.open || current.index !== beat || !incoming.naturalWidth) return;
+      if (visible) {
+        visible.style.zIndex = '0';
+        visible.removeAttribute('data-visible');
+      }
+      incoming.style.zIndex = '1';
+      incoming.dataset.visible = '';
+      current.dialog.dataset.shot = shot;
+    }
+    if (incoming.complete) showFrame();
+    else incoming.decode().then(showFrame, () => {});
+
+    const warm = new Image();
+    warm.src = filmSource(pool[(position + 1) % pool.length]);
+  }
+
+  function stopNarration(dialog) {
+    if (!narration || (dialog && narration.dialog !== dialog)) return;
+    clearTimeout(narration.timer);
+    narration.skip.hidden = true;
+    narration.dialog.classList.remove('is-narrating');
+    narration = null;
+  }
+
+  function finishNarration() {
+    const current = narration;
+    if (!current?.dialog.open) return;
+    current.content.replaceChildren();
+    stopNarration();
+    current.done();
+  }
+
+  function skipNarration() {
+    const current = narration;
+    if (!current?.dialog.open) return;
+    if (current.dialog === storyDialog) continueJumping();
+    else finishNarration();
+  }
+
+  function revealBeat() {
+    const current = narration;
+    if (!current?.dialog.open) return;
+    clearTimeout(current.timer);
+    if (current.index === current.lines.length) {
+      finishNarration();
+      return;
+    }
+    const line = current.lines[current.index];
+    const paragraph = document.createElement('p');
+    const characters = Array.from(line).length;
+    paragraph.className = 'story-line';
+    paragraph.style.setProperty('--characters', characters);
+    paragraph.classList.toggle('story-line-latin', /^[\x20-\x7e]+$/.test(line));
+    paragraph.textContent = line;
+    current.content.replaceChildren(paragraph);
+    current.index += 1;
+    current.dialog.dataset.beat = current.index;
+    changeFilmShot(current);
+    const egg = current.dialog === eggDialog;
+    const interval = egg
+      ? eggCueDurations[current.index - 1]
+      : Math.min(3400, Math.max(1760, 1110 + characters * 86));
+    if (!reducedMotion.matches) {
+      const entry = egg && current.index === 1 ? [
+        { opacity: 0, transform: 'scale(1.19)', offset: 0 },
+        { opacity: 0, transform: 'scale(1.19)', offset: .105, easing: 'cubic-bezier(.16,.76,.28,1)' },
+        { opacity: 1, transform: 'scale(.982)', offset: .184 },
+        { opacity: 1, transform: 'scale(1)', offset: .22 },
+        { opacity: 1, transform: 'scale(1)', offset: .87, easing: 'ease-in' },
+        { opacity: 0, transform: 'translateY(-9px) scale(1.015)', offset: 1 },
+      ] : lineFade;
+      paragraph.animate(entry, { duration: interval, fill: 'both' });
+    }
+    current.timer = setTimeout(revealBeat, interval);
+  }
+
+  function narrate(dialog, prefix, text, done) {
+    stopNarration();
+    const content = byId(`${prefix}-text`);
+    const skip = byId(`${prefix}-skip`);
+    const frames = Array.from(dialog.querySelectorAll('.film-image'));
+    content.replaceChildren();
+    for (const frame of frames) frame.removeAttribute('data-visible');
+    dialog.dataset.scene = prefix === 'egg' ? 'egg' : sceneMood();
+    dialog.dataset.beat = '0';
+    delete dialog.dataset.shot;
+    const lines = Array.isArray(text) ? text : storyLines(text);
+    skip.hidden = !lines.length;
+    dialog.classList.add('is-narrating');
+    if (!dialog.open) showModal(dialog);
+    narration = { dialog, content, skip, frames, lines, index: 0, done };
+    if (lines.length) revealBeat();
+    else {
+      stopNarration();
+      done();
+    }
+  }
+
+  function setGoal() {
+    jump.disabled = !selectedChoice || cutTimer !== null || completed || retrying;
+    for (const button of branchControls.querySelectorAll('button')) {
+      button.disabled = retrying || cutTimer !== null || completed;
+    }
+    goal.hidden = mode === 'endless' || !selectedChoice;
+    goal.textContent = selectedChoice ? `目标 · ${directions[selectedChoice.direction].name}荷叶` : '';
+  }
+
+  function chooseBranch(choice) {
+    if (activeInput !== null || cutTimer !== null || !game.selectBranch(choice.id)) return;
+    selectedChoice = choice;
+    for (const button of branchControls.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.branch === choice.id));
+    }
+    setGoal();
+    jump.focus({ preventScroll: true });
+  }
+
+  function renderNode() {
+    const node = story.nodes[currentNode];
+    byId('story-location').textContent = node.title;
+    byId('story-question').textContent = node.prompt || storyBeats(node.text).at(-1);
+    const available = node.choices.filter((choice) => !choice.when || choice.when === stance);
+    for (let i = available.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [available[i], available[j]] = [available[j], available[i]];
+    }
+    const layout = available.length === 3 ? ['left', 'forward', 'right']
+      : available.length === 2 ? ['left', 'right'] : ['forward'];
+    choices = available.map((choice, index) => ({ ...choice, direction: layout[index] }));
+    selectedChoice = null;
+    branchControls.replaceChildren();
+    for (const choice of choices) {
+      const direction = directions[choice.direction];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'branch-option';
+      button.dataset.branch = choice.id;
+      button.setAttribute('aria-pressed', 'false');
+      const arrow = document.createElement('span');
+      arrow.className = 'branch-direction';
+      arrow.textContent = direction.arrow;
+      arrow.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'branch-label';
+      label.textContent = choice.label;
+      button.setAttribute('aria-label', `${direction.name}，${choice.label}`);
+      button.append(arrow, label);
+      button.addEventListener('click', () => chooseBranch(choice));
+      branchControls.append(button);
+    }
+    game.setBranches(choices, { clearLandingFeedback: true });
+    setGoal();
+  }
+
+  function nextEndlessPad() {
+    const directions = ['left', 'forward', 'right'];
+    const direction = directions[Math.floor(Math.random() * directions.length)];
+    const target = { id: 'endless', label: '下一片荷叶', direction };
+    game.setBranches([target]);
+    game.selectBranch(target.id);
+    selectedChoice = target;
+    setGoal();
+  }
+
+  function showScene(node, scene, opening = false) {
+    byId('story-kicker').textContent = `${courseName} · ${opening ? '故事开始' : '故事片段'}`;
+    byId('story-title').textContent = node.title;
+    narrate(storyDialog, 'story', scene ? `${scene}\n\n${node.text}` : node.text, continueJumping);
+  }
+
+  function showDdlDetour() {
+    const detour = story.ddlDetour;
+    inDetour = true;
+    byId('story-kicker').textContent = `${courseName} · 支线`;
+    byId('story-title').textContent = detour.title;
+    narrate(storyDialog, 'story', detour.text, () => {
+      const buttons = detour.choices.map(({ label, response }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'button button-scene-outline';
+        button.textContent = label;
+        button.addEventListener('click', () => {
+          if (ddlOptions.hidden) return;
+          ddlOptions.hidden = true;
+          narrate(storyDialog, 'story', response, continueJumping);
+        });
+        return button;
+      });
+      ddlOptions.replaceChildren(...buttons);
+      ddlOptions.hidden = false;
+      buttons[0]?.focus({ preventScroll: true });
+    });
+  }
+
+  function continueJumping() {
+    if (storyExit || !storyDialog.open || !gameOpen || mode !== 'story') return;
+    stopNarration(storyDialog);
+    ddlOptions.hidden = true;
+    if (!inDetour) renderNode();
+    inDetour = false;
+
+    function returnToPond() {
+      storyDialog.close();
+      game.resume();
+      branchControls.querySelector('button')?.focus({ preventScroll: true });
+    }
+
+    if (reducedMotion.matches) {
+      returnToPond();
+      return;
+    }
+
+    const exit = storyDialog.animate(
+      [{ opacity: 1 }, { opacity: 0 }],
+      { duration: 520, easing: 'cubic-bezier(.46,.06,.23,1)', fill: 'forwards' },
+    );
+    storyExit = exit;
+    exit.finished.then(() => {
+      if (storyExit !== exit) return;
+      storyExit = null;
+      returnToPond();
+      exit.cancel();
+    }, () => {});
+  }
+
+  function showEgg(endsRun = false) {
+    narrate(eggDialog, 'egg', eggLines, () => {
+      showUnlock({
+        title: '奶蛙大笑', mark: '笑', theme: 'amber',
+        description: '八次签到失败 · 彩蛋图鉴', image: eggArt.src,
+        replay: !endsRun || progress.laugh,
+        actionLabel: endsRun && progress.laugh ? '结束本局' : undefined,
+        onAccept: () => {
+          eggDialog.close();
+          if (!endsRun) return;
+          progress.laugh = true;
+          saveProgress();
+          location.hash = 'home';
+        },
+      });
+    });
+  }
+
+  function endingPortrait(id) {
+    return window.CollectibleArtwork?.[id] || `assets/collectibles/${id}.webp`;
+  }
+
+  function collectionCard(title, mark, theme, detail, { image, replay } = {}) {
+    const card = document.createElement(replay ? 'button' : 'article');
+    card.className = 'catalog-card';
+    card.dataset.theme = theme;
+    if (image) {
+      const portrait = document.createElement('img');
+      portrait.src = image;
+      portrait.className = 'catalog-portrait';
+      portrait.alt = '';
+      portrait.loading = 'lazy';
+      portrait.decoding = 'async';
+      card.append(portrait);
+    }
+    for (const [name, value] of [['mark', mark], ['title', title], ['detail', detail]]) {
+      const text = document.createElement('span');
+      text.className = `catalog-${name}`;
+      text.textContent = value;
+      card.append(text);
+    }
+    if (replay) {
+      card.type = 'button';
+      card.addEventListener('click', replay);
+    }
+    return card;
+  }
+
+  function renderCollection(prefix = 'collection') {
+    const items = byId(`${prefix}-items`);
+    items.replaceChildren();
+    for (const [index, [id, ending]] of Object.entries(story.endings).entries()) {
+      const unlocked = progress.endings.has(id);
+      if (unlocked) {
+        const image = endingPortrait(id);
+        items.append(collectionCard(ending.collectible, ending.mark, ending.theme, ending.title, {
+          image,
+          replay: () => showUnlock({
+            title: ending.collectible, mark: ending.mark, theme: ending.theme,
+            description: ending.title, image, replay: true,
+          }),
+        }));
+      } else {
+        const card = collectionCard('未解锁', '？', 'locked', `结局图鉴 ${String(index + 1).padStart(2, '0')}`);
+        card.dataset.locked = '';
+        items.append(card);
+      }
+    }
+    if (progress.collectionScore) {
+      const description = `已收藏 · 落点 ${progress.collectionScore} 分`;
+      const image = window.CollectibleArtwork?.scholar || 'assets/scholar-frog.webp';
+      items.append(collectionCard('知行蛙', '书', 'plum', description, {
+        image, replay: () => showUnlock({ title: '知行蛙', mark: '书', theme: 'plum', description, image, replay: true }),
+      }));
+    }
+    const eggCard = progress.laugh
+      ? collectionCard('奶蛙大笑', '笑', 'amber', '落水彩蛋 · 重播', {
+        image: eggArt.src, replay: () => showEgg(),
+      })
+      : collectionCard('未解锁', '？', 'locked', '彩蛋图鉴');
+    eggCard.toggleAttribute('data-locked', !progress.laugh);
+    items.append(eggCard);
+    const extra = progress.collectionScore ? 1 : 0;
+    const count = progress.endings.size + Number(progress.laugh) + extra;
+    const total = Object.keys(story.endings).length + 1 + extra;
+    byId(`${prefix}-summary`).textContent = `已解锁 ${count} 张 · 未解锁 ${total - count} 张`;
+  }
+
+  function openCollection() {
+    if (!gameOpen || collection.open || cutTimer !== null) return;
+    renderCollection();
+    showModal(collection);
+  }
+
+  function awardAchievements(ids) {
+    const newlyEarned = [];
+    for (const id of ids) {
+      if (progress.achievements.has(id)) continue;
+      progress.achievements.add(id);
+      newlyEarned.push(story.achievements[id].title);
+    }
+    return newlyEarned;
+  }
+
+  function openAchievements() {
+    if (gameOpen || modalOpen()) return;
+    const items = byId('achievement-items');
+    const title = byId('achievement-detail-title');
+    const body = byId('achievement-detail-body');
+    let selected;
+    const achievements = Object.entries(story.achievements);
+    const cards = achievements.map(([id, achievement]) => {
+      const earned = progress.achievements.has(id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'achievement-card';
+      card.dataset.theme = achievement.theme;
+      card.toggleAttribute('data-locked', !earned);
+      card.setAttribute('aria-pressed', 'false');
+      card.setAttribute('aria-controls', 'achievement-detail');
+      for (const [name, text] of [['mark', achievement.mark], ['title', achievement.title], ['status', earned ? '已达成' : '未达成']]) {
+        const label = document.createElement('span');
+        label.className = `achievement-${name}`;
+        label.textContent = text;
+        card.append(label);
+      }
+      card.addEventListener('click', () => {
+        selected?.setAttribute('aria-pressed', 'false');
+        selected = card;
+        card.setAttribute('aria-pressed', 'true');
+        title.textContent = achievement.title;
+        body.textContent = achievement.hidden
+          ? (earned ? achievement.description : '隐藏成就，达成条件保密。')
+          : `${achievement.description}\n${achievement.condition}`;
+      });
+      return card;
+    });
+    items.replaceChildren(...cards);
+    byId('achievements-summary').textContent = `已达成 ${progress.achievements.size} / ${achievements.length}`;
+    cards[0]?.click();
+    showModal(achievementsDialog);
+  }
+
+  function showEnding(id, isNew, newlyEarned) {
+    const ending = story.endings[id];
+    endingDialog.dataset.phase = 'ending';
+    endingDialog.setAttribute('aria-labelledby', 'ending-title');
+    endingDialog.scrollTop = 0;
+    byId('precision-report').hidden = true;
+    const kind = ending.hidden ? '隐藏结局' : '故事结局';
+    byId('ending-kicker').textContent = newlyEarned.length ? `${kind} · 新成就 ${newlyEarned.length} 项` : kind;
+    byId('ending-title').textContent = ending.title;
+
+    const { attempts, hits, misses, centerHits, edgeHits, precisionTotal, peakPrecision } = game.getStats();
+    const average = precisionTotal / attempts;
+    const feedback = precisionGrades.find(({ minimum }) => average >= minimum);
+    endingDialog.dataset.grade = feedback.grade;
+    byId('result-percent').textContent = percentage.format(hits / attempts);
+    byId('result-attempts').textContent = `${hits} 次命中 / ${attempts} 次起跳`;
+    byId('result-peak').textContent = `${peakPrecision} 分`;
+    byId('result-misses').textContent = misses;
+    byId('result-grade').textContent = feedback.grade;
+    byId('result-average').textContent = `中心 ${centerHits} 次，擦边 ${edgeHits} 次。平均落点 ${average.toFixed(1)} 分，含落水 0 分。`;
+
+    narrate(endingDialog, 'ending', ending.text, () => {
+      const achievements = newlyEarned.length ? `新成就：${newlyEarned.join('、')}。` : '';
+      announcement.textContent = `已达成结局「${ending.title}」。${achievements}`;
+      if (!isNew) {
+        showPrecisionReport(feedback);
+        byId('report-title').focus({ preventScroll: true });
+        return;
+      }
+
+      endingDialog.dataset.phase = 'interlude';
+      showUnlock({
+        title: ending.collectible, mark: ending.mark, theme: ending.theme,
+        description: ending.title, image: endingPortrait(id),
+        onAccept: () => showPrecisionReport(feedback),
+      });
+    });
+  }
+
+  function showPrecisionReport({ lines, farewell }) {
+    const content = byId('report-text');
+    const stats = byId('result-stats');
+    const actions = byId('report-actions');
+    clearTimeout(reportTimer);
+    stats.hidden = true;
+    actions.hidden = true;
+    endingDialog.setAttribute('aria-labelledby', 'report-title');
+    endingDialog.dataset.phase = 'report';
+    byId('precision-report').hidden = false;
+    endingDialog.scrollTop = 0;
+
+    function showLine(text, duration) {
+      const line = document.createElement('p');
+      line.className = 'report-line';
+      line.textContent = text;
+      line.style.setProperty('--characters', Array.from(text).length);
+      content.replaceChildren(line);
+      if (!reducedMotion.matches) line.animate(lineFade, { duration, fill: 'both' });
+    }
+
+    showLine(lines[0], 2750);
+    reportTimer = setTimeout(() => {
+      stats.hidden = false;
+      showLine(lines[1], 3550);
+      reportTimer = setTimeout(() => {
+        const quip = document.createElement('p');
+        quip.className = 'report-quip';
+        quip.textContent = farewell;
+        content.replaceChildren(quip);
+        actions.hidden = false;
+      }, 3550);
+    }, 2750);
+  }
+
+  function dismissUnlock() {
+    const advance = unlockAccepted;
+    unlockAccepted = undefined;
+    advance?.();
+    unlockDialog.close();
+    if (advance && endingDialog.open && endingDialog.dataset.phase === 'report') {
+      byId('report-title').focus({ preventScroll: true });
+    }
+  }
+
+  function showEndlessResult() {
+    byId('endless-score').textContent = runScore;
+    byId('endless-best').textContent = progress.endlessBest;
+    showModal(endlessDialog);
+  }
+
+  function afterLanding(action, delay = reducedMotion.matches ? 0 : 490) {
+    cutTimer = setTimeout(() => {
+      cutTimer = null;
+      if (!gameOpen) return;
+      setGoal();
+      action();
+    }, delay);
+    setGoal();
+  }
+
+  function showAttendanceFailure(misses) {
+    const count = Math.min(misses, courseTopics.length);
+    const topic = courseTopics[count - 1];
+    byId('game-title').textContent = topic;
+    byId('attendance-text').textContent = '你没扫码，签到失败';
+    byId('attendance-progress').textContent = `${count} / ${courseTopics.length}`;
+    attendanceWarning.hidden = false;
+    clearTimeout(attendanceTimer);
+    attendanceTimer = setTimeout(() => { attendanceWarning.hidden = true; }, 2550);
+  }
+
+  function announceLanding({ hit, branchId, precision }) {
+    if (!hit) {
+      if (mode === 'endless') {
+        announcement.textContent = `落水，本局跳中 ${runScore} 片。`;
+        completed = true;
+        afterLanding(showEndlessResult);
+        return;
+      }
+
+      const { misses } = game.getStats();
+      showAttendanceFailure(misses);
+      if (misses >= courseTopics.length) {
+        completed = true;
+        awardAchievements(['missedScan', 'perfectAbsence']);
+        saveProgress();
+        afterLanding(() => showEgg(true), 1250);
+        return;
+      }
+
+      const missedChoice = choices.find(({ id }) => id === branchId);
+      if (!detourSeen && missedChoice && Object.hasOwn(story.endings, missedChoice.to)
+          && Math.random() < story.ddlDetour.chance) {
+        detourSeen = true;
+        afterLanding(showDdlDetour, 1100);
+      }
+      return;
+    }
+    if (precision >= 90 && precision <= 100 && precision > progress.collectionScore) {
+      progress.collectionScore = precision;
+      saveProgress();
+    }
+    if (mode === 'endless') {
+      announcement.textContent = `跳中第 ${runScore} 片荷叶，落点 ${precision} 分。`;
+      nextEndlessPad();
+      return;
+    }
+    const choice = choices.find(({ id }) => id === branchId);
+    announcement.textContent = `${choice.label}，落点 ${precision} 分。`;
+    if (choice.stance) stance = choice.stance;
+    let destination = choice.to;
+    let roll = Math.random();
+    for (const variant of choice.variants || []) {
+      roll -= variant.chance;
+      if (roll < 0) {
+        destination = variant.to;
+        break;
+      }
+    }
+    branchControls.replaceChildren();
+    selectedChoice = null;
+    completed = Object.hasOwn(story.endings, destination);
+    if (completed) {
+      const isNew = !progress.endings.has(destination);
+      progress.endings.add(destination);
+      const earned = [...story.endings[destination].achievements];
+      if (game.getStats().misses > 0) earned.push('missedScan');
+      const newlyEarned = awardAchievements(earned);
+      saveProgress();
+      afterLanding(() => showEnding(destination, isNew, newlyEarned));
+    } else {
+      currentNode = destination;
+      afterLanding(() => showScene(story.nodes[destination], choice.scene));
+    }
+  }
+
+  function updateCharge(percent) {
+    byId('charge-fill').style.transform = `scaleX(${percent / 100})`;
+    if (activeInput !== null && progress.soundEnabled) chargeAudio.setCharge(percent);
+  }
+
+  function restart() {
+    cancelInput();
+    clearTimeout(cutTimer);
+    cutTimer = null;
+    currentNode = story.start;
+    stance = undefined;
+    choices = [];
+    selectedChoice = null;
+    detourSeen = false;
+    inDetour = false;
+    ddlOptions.hidden = true;
+    clearTimeout(attendanceTimer);
+    attendanceWarning.hidden = true;
+    byId('game-title').textContent = mode === 'endless' ? '无尽模式' : '奶蛙修身记';
+    completed = false;
+    retrying = false;
+    branchControls.replaceChildren();
+    announcement.textContent = '';
+    game.setEndless(mode === 'endless');
+    game.reset();
+    if (mode === 'endless') {
+      nextEndlessPad();
+      byId('game-title').focus({ preventScroll: true });
+      return;
+    }
+    setGoal();
+    byId('story-location').textContent = story.nodes[currentNode].title;
+    byId('story-question').textContent = '';
+    showScene(story.nodes[currentNode], '', true);
+  }
+
+  function endWelcome() {
+    clearTimeout(introTimer);
+    intro.hidden = true;
+    header.inert = false;
+    home.inert = false;
+    home.classList.add('home-reveal');
+  }
+
+  function startWelcome() {
+    if (location.hash || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    intro.hidden = false;
+    header.inert = true;
+    home.inert = true;
+    introTimer = setTimeout(endWelcome, 2850);
+  }
+
+  function route() {
+    const destination = location.hash.slice(1);
+    if (destination === endlessHash && progress.endings.size === 0) {
+      location.hash = 'home';
+      return;
+    }
+    if (destination && !intro.hidden) endWelcome();
+    const wasOpen = gameOpen;
+    const lastMode = mode;
+    gameOpen = destination === gameHash || destination === endlessHash;
+    mode = destination === endlessHash ? 'endless' : 'story';
+    if (gameOpen) home.classList.remove('home-reveal');
+    home.hidden = gameOpen;
+    gamePage.hidden = !gameOpen;
+
+    if (wasOpen !== gameOpen || lastMode !== mode) {
+      clearTimeout(cutTimer);
+      cutTimer = null;
+      clearTimeout(reportTimer);
+      clearTimeout(attendanceTimer);
+      attendanceWarning.hidden = true;
+      storyExit?.cancel();
+      storyExit = null;
+      unlockAccepted = undefined;
+      stopNarration();
+      cancelInput();
+      for (const dialog of dialogs) if (dialog.open) dialog.close();
+      if (wasOpen) game.setActive(false);
+    }
+
+    if (gameOpen) {
+      const endless = mode === 'endless';
+      gamePage.dataset.mode = mode;
+      gamePage.querySelector('.game-lesson').textContent = endless ? '奶蛙跳一跳' : courseName;
+      if (!game) {
+        game = new window.FrogJump(canvas, {
+          onScore: updateScore,
+          onState: (state) => {
+            retrying = state === 'retrying';
+            setGoal();
+          },
+          onCharge: updateCharge,
+          onLanding: announceLanding,
+        });
+      }
+      game.setActive(true);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      if (!wasOpen || lastMode !== mode) restart();
+      return;
+    }
+
+    startEndless.hidden = progress.endings.size === 0;
+    if (!modalOpen()) renderCollection('home-collection');
+    if (destination === 'home-collection') {
+      homeCollection.scrollIntoView();
+      byId('home-collection-title').focus({ preventScroll: true });
+    } else if (wasOpen || destination === 'courses') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      if (wasOpen) (lastMode === 'endless' ? startEndless : startGame).focus({ preventScroll: true });
+    }
+  }
+
+  function startInput(input) {
+    if (activeInput !== null || !gameOpen || jump.disabled || modalOpen()) return false;
+    if (game.press() === false) return false;
+    activeInput = input;
+    jump.dataset.charging = '';
+    if (progress.soundEnabled) chargeAudio.start();
+    return true;
+  }
+
+  function finishInput(input) {
+    if (input !== activeInput) return;
+    activeInput = null;
+    delete jump.dataset.charging;
+    chargeAudio.stop();
+    game.release();
+  }
+
+  function cancelInput() {
+    if (activeInput === null) return;
+    activeInput = null;
+    delete jump.dataset.charging;
+    chargeAudio.stop();
+    game.cancel();
+  }
+
+  for (const control of [canvas, jump]) {
+    control.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || !startInput(event.pointerId)) return;
+      event.preventDefault();
+      control.setPointerCapture(event.pointerId);
+    });
+    control.addEventListener('pointerup', (event) => finishInput(event.pointerId));
+    control.addEventListener('pointercancel', (event) => {
+      if (event.pointerId === activeInput) cancelInput();
+    });
+    control.addEventListener('lostpointercapture', (event) => {
+      if (event.pointerId === activeInput) cancelInput();
+    });
+    control.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
+  window.addEventListener('keydown', (event) => {
+    const enterOnJump = event.code === 'Enter' && event.target === jump;
+    const spaceInGame = event.code === 'Space' && !event.target.closest?.('a, button:not(#jump), input, textarea');
+    if (!gameOpen || modalOpen() || !(enterOnJump || spaceInGame)) return;
+    event.preventDefault();
+    if (!event.repeat) startInput(event.code);
+  });
+  window.addEventListener('keyup', (event) => {
+    if (event.code !== activeInput) return;
+    event.preventDefault();
+    finishInput(event.code);
+  });
+  window.addEventListener('blur', cancelInput);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancelInput();
+  });
+  soundSwitch.setAttribute('aria-checked', String(progress.soundEnabled));
+  soundSwitch.addEventListener('click', () => {
+    progress.soundEnabled = !progress.soundEnabled;
+    soundSwitch.setAttribute('aria-checked', String(progress.soundEnabled));
+    if (!progress.soundEnabled) chargeAudio.stop();
+    else if (activeInput !== null) chargeAudio.start();
+    else chargeAudio.prepare();
+    saveProgress();
+  });
+  byId('restart-story').addEventListener('click', () => {
+    endingDialog.close();
+    restart();
+  });
+  collectionButton.addEventListener('click', openCollection);
+  byId('open-achievements').addEventListener('click', openAchievements);
+  for (const prefix of ['story', 'ending', 'egg']) {
+    const dialog = byId(`${prefix}-dialog`);
+    dialog.prepend(byId('film-backdrop').content.cloneNode(true));
+    byId(`${prefix}-skip`).addEventListener('click', skipNarration);
+  }
+  byId('endless-retry').addEventListener('click', () => {
+    endlessDialog.close();
+    restart();
+  });
+  endingDialog.addEventListener('cancel', (event) => event.preventDefault());
+  endlessDialog.addEventListener('cancel', (event) => event.preventDefault());
+  eggDialog.addEventListener('cancel', (event) => event.preventDefault());
+  storyDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    continueJumping();
+  });
+  collection.addEventListener('close', () => {
+    if (gameOpen && !modalOpen() && !completed) game.resume();
+  });
+  eggDialog.addEventListener('close', () => {
+    stopNarration(eggDialog);
+  });
+  unlockDialog.querySelector('form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    dismissUnlock();
+  });
+  unlockDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    dismissUnlock();
+  });
+  unlockDialog.addEventListener('close', () => {
+    if (!unlockDialog.open) unlockEffects.stop();
+  });
+
+  for (const entrance of [startGame, startEndless]) {
+    entrance.addEventListener('click', () => {
+      if (progress.soundEnabled) chargeAudio.prepare();
+    });
+  }
+  intro.addEventListener('animationend', (event) => {
+    if (event.target === intro && event.animationName === 'welcome-scene') endWelcome();
+  });
+  window.addEventListener('hashchange', route);
+  route();
+  startWelcome();
+})();

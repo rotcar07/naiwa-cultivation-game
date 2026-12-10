@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16392f">
+  <meta name="description" content="大学生思想文化素养 · 奶蛙修身记。跳上荷叶，为奶蛙的小组作业选择下一步。">
+  <title>大学生思想文化素养的殿堂</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="egg-motion.css">
+  <link rel="stylesheet" href="collectible.css">
+  <script src="charge-audio.js" defer></script>
+  <script src="game.js" defer></script>
+  <script src="story-data.js" defer></script>
+  <script src="collectible-fx.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-content page-width">
+      <a class="wordmark" href="#home" aria-label="大学生思想文化素养首页">
+        <span class="wordmark-icon" aria-hidden="true"><i></i><i></i></span>
+        <span>大学生思想文化素养</span>
+      </a>
+    </div>
+  </header>
+
+  <section class="welcome-intro" id="welcome-intro" aria-hidden="true" hidden>
+    <div class="welcome-art" aria-hidden="true"><i></i><i></i><i></i></div>
+    <p class="welcome-message"><span class="welcome-prefix">欢迎来到</span><span class="welcome-line">大学生文化素养</span><span class="welcome-line">的殿堂</span></p>
+  </section>
+
+  <main id="home-view">
+    <section class="hero page-width" id="home" aria-labelledby="home-title">
+      <div class="hero-art" aria-hidden="true">
+        <div class="hero-sun"></div>
+        <div class="hill hill-far"></div>
+        <div class="hill hill-near"></div>
+        <div class="hero-pond">
+          <i></i><i></i><i></i>
+        </div>
+        <div class="hero-lily hero-lily-small"></div>
+        <div class="hero-lily hero-lily-large"></div>
+        <div class="hero-frog">
+          <img src="assets/frog.webp" alt="" fetchpriority="high">
+        </div>
+        <div class="hero-grass"><i></i><i></i><i></i></div>
+        <div class="hero-grain"></div>
+      </div>
+      <div class="hero-content">
+        <p class="hero-topic">大学生思想文化素养</p>
+        <h1 id="home-title">奶蛙修身记</h1>
+        <p class="hero-copy">离 DDL 只剩一周。怎么用 AI，怎么跟组员配合？跳上荷叶，替奶蛙做选择。</p>
+        <div class="hero-actions">
+          <a class="button button-lime" id="start-game" href="#frog-jump" aria-label="开始奶蛙修身记">开始游戏</a>
+          <a class="button button-scene-outline" id="start-endless" href="#endless" hidden>无尽模式</a>
+          <a class="button button-scene-outline" id="home-collection-link" href="#home-collection">奶蛙图鉴</a>
+          <button class="button button-scene-outline" id="open-achievements" type="button" aria-haspopup="dialog" aria-controls="achievements-dialog">成就</button>
+        </div>
+      </div>
+    </section>
+    <section class="home-album page-width" id="home-collection" aria-labelledby="home-collection-title">
+      <header class="collection-header">
+        <h2 id="home-collection-title" class="scene-title" tabindex="-1">奶蛙图鉴</h2>
+        <p id="home-collection-summary" class="collection-summary" aria-live="polite"></p>
+      </header>
+      <div id="home-collection-items" class="collection-items"></div>
+    </section>
+  </main>
+
+  <main id="game-view" class="game-page page-width" hidden aria-labelledby="game-title">
+    <div class="game-nav">
+      <a class="back-link" href="#home">返回首页</a>
+      <div class="game-nav-actions">
+        <button id="sound-switch" class="sound-switch" type="button" role="switch" aria-label="蓄力音效" aria-checked="true">
+          <span>音效</span><span class="sound-switch-track" aria-hidden="true"></span>
+        </button>
+        <button id="open-collection" class="collection-link" type="button">奶蛙图鉴</button>
+      </div>
+    </div>
+    <div class="game-heading">
+      <div>
+        <p class="game-lesson">大学生思想文化素养</p>
+        <h1 id="game-title" tabindex="-1">奶蛙修身记</h1>
+      </div>
+      <div class="game-stats">
+        <div><span>本次命中</span><strong id="score">0</strong></div>
+        <div><span>最高命中</span><strong id="best">0</strong></div>
+      </div>
+    </div>
+    <section class="story-route" aria-label="荷塘剧情" aria-live="polite" aria-atomic="true">
+      <p id="story-location" class="story-location">荷塘起点</p>
+      <h2 id="story-question" class="story-question">下一跳，往哪里去？</h2>
+    </section>
+    <section class="game-panel" aria-label="奶蛙修身记跳跃游戏">
+      <div class="game-stage">
+        <canvas id="game-canvas" aria-label="荷塘游戏画面">请使用支持 Canvas 的浏览器试玩。</canvas>
+        <span class="goal-pill" id="game-goal" hidden></span>
+        <div id="attendance-warning" class="attendance-warning" role="status" aria-live="polite" aria-atomic="true" hidden>
+          <span id="attendance-text"></span>
+          <strong id="attendance-progress"></strong>
+        </div>
+      </div>
+      <div id="branch-controls" class="branch-controls" role="group" aria-label="选择落脚方向"></div>
+      <div class="game-controls">
+        <div class="controls-copy">
+          <strong>按住蓄力，松开起跳</strong>
+          <span class="story-instructions">选好荷叶后，可长按画面或空格键。越靠近荷叶中心，落点分越高。</span>
+          <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
+        </div>
+        <div class="charge" aria-hidden="true">
+          <span>蓄力</span><div class="charge-track"><i id="charge-fill"></i></div>
+        </div>
+        <button class="button button-dark jump-button" id="jump" type="button">按住跳跃</button>
+        <span class="visually-hidden" id="game-announcement" aria-live="polite"></span>
+      </div>
+    </section>
+  </main>
+
+  <template id="film-backdrop">
+    <div class="film-stage" aria-hidden="true">
+      <img class="film-image" alt="" decoding="async">
+      <img class="film-image" alt="" decoding="async">
+    </div>
+  </template>
+
+  <dialog id="story-dialog" class="scene-dialog story-dialog" aria-labelledby="story-title">
+    <div class="scene-inner story-sheet">
+      <div class="story-content">
+        <p id="story-kicker" class="scene-kicker"></p>
+        <h2 id="story-title" class="scene-title" tabindex="-1"></h2>
+        <div id="story-text" class="scene-text" aria-live="polite" aria-relevant="additions"></div>
+        <div class="story-actions">
+          <div id="ddl-options" class="ddl-options" role="group" aria-label="专业课支线选项" hidden></div>
+          <button id="story-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="ending-dialog" class="scene-dialog ending-dialog" data-phase="ending" aria-labelledby="ending-title">
+    <div class="scene-inner ending-sheet">
+      <header class="ending-story">
+        <p id="ending-kicker" class="scene-kicker"></p>
+        <h2 id="ending-title" class="scene-title" tabindex="-1"></h2>
+        <div id="ending-text" class="scene-text" aria-live="polite" aria-relevant="additions"></div>
+        <div class="story-actions">
+          <button id="ending-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
+        </div>
+      </header>
+      <section id="precision-report" class="precision-report" aria-labelledby="report-title" hidden>
+        <h2 id="report-title" class="scene-title" tabindex="-1">准度报告</h2>
+        <div id="report-text" class="report-text" aria-live="polite" aria-relevant="additions"></div>
+        <div id="result-stats" class="result-stats" hidden>
+          <div class="result-rate">
+            <div><strong id="result-percent">0%</strong><span>命中率</span></div>
+            <span id="result-attempts"></span>
+          </div>
+          <dl class="result-breakdown">
+            <div><dt>最高落点分</dt><dd id="result-peak">0</dd></div>
+            <div><dt>落水次数</dt><dd id="result-misses">0</dd></div>
+            <div><dt>综合评级</dt><dd id="result-grade">—</dd></div>
+          </dl>
+          <p class="result-method" id="result-average"></p>
+        </div>
+        <div id="report-actions" class="report-actions" hidden>
+          <button class="button button-lime" type="button" id="restart-story">重新探索</button>
+          <a class="button button-scene-outline" id="next-game" href="#home">返回首页</a>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="frog-collection" class="scene-dialog frog-collection" aria-labelledby="collection-title">
+    <div class="scene-inner collection-sheet">
+      <header class="collection-header">
+        <div>
+          <h2 id="collection-title" class="scene-title">奶蛙图鉴</h2>
+          <p id="collection-summary" class="collection-summary"></p>
+        </div>
+        <form method="dialog"><button id="close-collection" class="button button-scene-outline">返回</button></form>
+      </header>
+      <div id="collection-items" class="collection-items"></div>
+    </div>
+  </dialog>
+
+  <dialog id="achievements-dialog" class="scene-dialog achievements-dialog" aria-labelledby="achievements-title">
+    <div class="scene-inner achievements-sheet">
+      <header class="collection-header">
+        <div>
+          <h2 id="achievements-title" class="scene-title" tabindex="-1">成就</h2>
+          <p id="achievements-summary" class="collection-summary" aria-live="polite"></p>
+        </div>
+        <form method="dialog"><button id="close-achievements" class="button button-scene-outline">返回</button></form>
+      </header>
+      <div class="achievements-layout">
+        <section id="achievement-detail" class="achievement-detail" aria-labelledby="achievement-detail-title" aria-live="polite" aria-atomic="true">
+          <h3 id="achievement-detail-title">选择一项成就</h3>
+          <p id="achievement-detail-body"></p>
+        </section>
+        <div id="achievement-items" class="achievement-items" role="group" aria-label="成就列表"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="egg-dialog" class="scene-dialog egg-dialog" aria-labelledby="egg-title">
+    <div class="egg-curtain" aria-hidden="true"></div>
+    <div class="scene-inner egg-content">
+      <h2 id="egg-title" class="visually-hidden" tabindex="-1">落水彩蛋</h2>
+      <div id="egg-text" class="egg-text" aria-live="polite" aria-relevant="additions"></div>
+      <div class="egg-fall" aria-hidden="true"><img src="assets/frog.webp" alt="" decoding="async"></div>
+      <div class="egg-fall egg-fall-trail" aria-hidden="true"><img src="assets/frog.webp" alt="" decoding="async"></div>
+      <img id="egg-art" src="assets/laugh-frog.webp" alt="" loading="lazy" decoding="async" hidden>
+      <div class="egg-actions">
+        <button id="egg-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="endless-dialog" class="scene-dialog endless-dialog" aria-labelledby="endless-title">
+    <div class="scene-inner endless-sheet">
+      <p class="scene-kicker">无尽模式</p>
+      <h2 id="endless-title" class="scene-title" tabindex="-1">本轮结束</h2>
+      <dl class="endless-result">
+        <div><dt>本轮得分</dt><dd id="endless-score">0</dd></div>
+        <div><dt>最高分</dt><dd id="endless-best">0</dd></div>
+      </dl>
+      <div class="endless-actions">
+        <button id="endless-retry" class="button button-lime" type="button">再跳一次</button>
+        <a id="endless-home" class="button button-scene-outline" href="#home">返回首页</a>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="unlock-dialog" class="scene-dialog unlock-dialog" aria-labelledby="unlock-title" aria-describedby="unlock-description">
+    <div class="unlock-sky" aria-hidden="true">
+      <div class="unlock-halo"></div>
+      <div class="unlock-stars"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+    <canvas id="unlock-particles" aria-hidden="true"></canvas>
+    <div class="unlock-stage">
+      <div class="unlock-card-rig">
+        <div class="unlock-card">
+          <div class="unlock-face unlock-back" aria-hidden="true">
+            <div class="unlock-back-emblem"><i></i><i></i></div>
+          </div>
+          <article class="unlock-face unlock-front">
+            <header class="unlock-card-header">
+              <p id="unlock-kicker">图鉴解锁</p>
+              <span id="unlock-mark" aria-hidden="true"></span>
+            </header>
+            <div class="unlock-portrait">
+              <img id="unlock-art" alt="" decoding="async">
+            </div>
+            <div class="unlock-card-copy">
+              <h2 id="unlock-title" tabindex="-1"></h2>
+              <p id="unlock-description"></p>
+            </div>
+          </article>
+        </div>
+      </div>
+      <form class="unlock-actions" method="dialog">
+        <button id="unlock-close" class="button" value="accept">收下图鉴</button>
+      </form>
+    </div>
+  </dialog>
+</body>
+</html>

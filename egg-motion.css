@@ -1,0 +1,112 @@
+.egg-dialog.is-narrating { overflow: hidden; }
+
+.egg-dialog .film-stage { opacity: .47; }
+.egg-dialog .film-stage::after {
+  background: linear-gradient(180deg, #0c0b12c4, #0a090eb3 35%, #0b090fc7 66%, #07070adf);
+}
+
+.egg-dialog.is-narrating .egg-content { isolation: isolate; }
+.egg-dialog .egg-text .story-line {
+  color: #fff7e5;
+  font-family: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "SimSun", serif;
+  font-size: min(6.3rem, calc(94cqi / var(--characters, 18)));
+  font-weight: 800;
+  font-synthesis: weight;
+  line-height: 1.13;
+  letter-spacing: 0;
+  text-shadow: 0 2px 0 #1b110e, 0 6px 24px #050407, 0 0 44px #08060bd9;
+}
+
+.egg-dialog[data-beat="1"] .egg-text .story-line {
+  color: #fff0bd;
+  font-family: "Noto Sans CJK SC Black", "Source Han Sans SC Heavy", "Microsoft YaHei UI", "PingFang SC", "Heiti SC", sans-serif;
+  font-size: min(9.2rem, calc(96cqi / var(--characters, 11)));
+  font-weight: 900;
+  letter-spacing: -.016em;
+  -webkit-text-stroke: .022em #fff0bd;
+  text-shadow: 0 .04em 0 #a9631e, 0 .075em 0 #5f3617, 0 .14em .24em #030205, 0 0 .38em #e2953337;
+}
+
+.egg-dialog[data-beat="3"] .egg-text .story-line { color: #f6ce88; }
+.egg-dialog .egg-text .story-line-latin {
+  color: #fff4d2;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: min(6.65rem, calc(128cqi / var(--characters, 18)));
+  font-style: italic;
+  letter-spacing: -.02em;
+}
+
+.egg-dialog .egg-fall {
+  --frog-size: clamp(108px, min(22vw, 29svh), 247px);
+  --fall-lane: 73%;
+  --fall-drift: 9vw;
+  --entry-tilt: -18deg;
+  --exit-tilt: 29deg;
+  --pass-delay: .24s;
+  --pass-opacity: .85;
+  --streak-length: clamp(122px, 28svh, 258px);
+  display: none;
+  position: fixed;
+  z-index: 0;
+  inset: 0 auto auto var(--fall-lane);
+  width: var(--frog-size);
+  height: var(--frog-size);
+  pointer-events: none;
+}
+
+.egg-dialog.is-narrating .egg-fall {
+  display: block;
+  animation: egg-descent 3.12s var(--pass-delay) infinite both cubic-bezier(.38,.12,.7,.88);
+}
+
+.egg-dialog .egg-fall-trail {
+  --fall-lane: 12%;
+  --fall-drift: -8vw;
+  --entry-tilt: 17deg;
+  --exit-tilt: -30deg;
+  --pass-delay: 1.80s;
+  --pass-opacity: .66;
+  --frog-size: clamp(92px, min(18vw, 25svh), 205px);
+}
+
+.egg-dialog .egg-fall img {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: none;
+  filter: drop-shadow(0 0 14px #e9a5444c) drop-shadow(0 9px 13px #000a);
+}
+
+.egg-dialog .egg-fall::before {
+  content: "";
+  position: absolute;
+  inset: auto 17% 73% 23%;
+  height: var(--streak-length);
+  background:
+    linear-gradient(transparent 12%, #dfa96b73 97%) 15% 0 / 1px 95% no-repeat,
+    linear-gradient(transparent 33%, #e9bd7c4d 98%) 51% 0 / 2px 100% no-repeat,
+    linear-gradient(transparent 15%, #ffddb775 99%) 81% 0 / 1px 83% no-repeat;
+  opacity: .62;
+}
+
+@keyframes egg-descent {
+  from { opacity: 0; transform: translate3d(0, calc(-100% - 57px), 0) rotate(var(--entry-tilt)); }
+  12%, 80% { opacity: var(--pass-opacity); }
+  to { opacity: 0; transform: translate3d(var(--fall-drift), calc(100svh + var(--streak-length) + 25px), 0) rotate(var(--exit-tilt)); }
+}
+
+@media (max-width: 670px) {
+  .egg-dialog .egg-fall { --fall-lane: 62%; --fall-drift: 10vw; }
+  .egg-dialog .egg-fall-trail { --fall-lane: 10%; --fall-drift: -10vw; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .egg-dialog.is-narrating .egg-fall {
+    inset: auto 9% 15% auto;
+    opacity: .36;
+    animation: none;
+  }
+  .egg-dialog.is-narrating .egg-fall-trail,
+  .egg-dialog .egg-fall::before { display: none; }
+}
