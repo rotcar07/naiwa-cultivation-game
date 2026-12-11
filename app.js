@@ -214,6 +214,22 @@
     return lanes.length === 1 ? lanes[0] : 0;
   }
 
+  function wrapMapCaption(text, measure, limit) {
+    const lines = [];
+    let line = '';
+    for (const character of text) {
+      if (line && measure(line + character) > limit) {
+        const punctuation = /[，。、！？；：…）]/.test(character);
+        const previous = punctuation && Array.from(line).length > 1 ? Array.from(line).at(-1) : '';
+        lines.push((previous ? line.slice(0, -previous.length) : line).trimEnd());
+        line = previous;
+      }
+      if (line || character !== ' ') line += character;
+    }
+    if (line.trim()) lines.push(line.trimEnd());
+    return lines;
+  }
+
   function renderBranchMap() {
     const knownNodes = new Set([story.start, ...progress.visitedNodes, ...progress.endings]);
     const nodeTitle = (id) => knownNodes.has(id)
@@ -221,13 +237,26 @@
       : '？？？';
     const visibleNodes = new Set(knownNodes);
     const visibleEdges = branchEdges.filter(({ key }) => progress.seenBranches.has(key));
-    const edgesByPair = new Map();
+    const nodeWidth = 148;
+    const nodeHeight = 46;
+    const columnGap = 192;
+    const rowGap = 18;
+    const captionGap = 8;
+    const lineHeight = 17;
+    const margin = 24;
+    const context = document.createElement('canvas').getContext('2d');
+    if (context) context.font = '13px "PingFang SC", "Microsoft YaHei", sans-serif';
+    const measure = (text) => context ? context.measureText(text).width : Array.from(text).length * 13;
+    const routesBySource = new Map();
     for (const edge of visibleEdges) {
       visibleNodes.add(edge.source);
       visibleNodes.add(edge.target);
-      const pair = `${edge.source}|${edge.target}`;
-      if (!edgesByPair.has(pair)) edgesByPair.set(pair, []);
-      edgesByPair.get(pair).push(edge);
+      const lines = wrapMapCaption(edge.label, measure, columnGap - 44);
+      if (edge.chance !== null) lines.push(`概率 ${percentage.format(edge.chance)}`);
+      const width = Math.ceil(Math.max(...lines.map(measure))) + 22;
+      const height = lines.length * lineHeight + 12;
+      if (!routesBySource.has(edge.source)) routesBySource.set(edge.source, []);
+      routesBySource.get(edge.source).push({ edge, lines, width, height });
     }
 
     const ranks = new Map([[story.start, 0]]);
@@ -246,15 +275,34 @@
     const laneNames = ['共同主线', '策划支线', '程序支线', '易拉宝支线', '随机事件'];
     for (const column of columns.values()) column.sort((a, b) => mapLane(a) - mapLane(b) || [...mapNodeIds].indexOf(a) - [...mapNodeIds].indexOf(b));
     const maxRank = Math.max(...columns.keys());
-    const width = Math.max(760, 125 + (maxRank + 1) * 178);
-    const rowGap = 76;
-    const height = Math.max(190, Math.max(...[...columns.values()].map((column) => column.length)) * rowGap + 44);
-    const nodeWidth = 146;
-    const nodeHeight = 46;
+    const columnPitch = nodeWidth + columnGap;
+    const width = Math.max(480, 2 * margin + maxRank * columnPitch + nodeWidth);
+    const columnLayouts = [...columns].map(([rank, nodes]) => {
+      const rows = nodes.map((id) => {
+        const captions = routesBySource.get(id) || [];
+        const captionsHeight = captions.reduce((sum, caption) => sum + caption.height, 0)
+          + Math.max(0, captions.length - 1) * captionGap;
+        return { id, captions, captionsHeight, height: Math.max(nodeHeight, captionsHeight) };
+      });
+      const height = rows.reduce((sum, row) => sum + row.height, 0) + (rows.length - 1) * rowGap;
+      return { rank, rows, height };
+    });
+    const height = Math.max(190, 2 * margin + Math.max(...columnLayouts.map((column) => column.height)));
     const positions = new Map();
-    for (const [rank, column] of columns) {
-      const top = (height - (column.length - 1) * rowGap - nodeHeight) / 2;
-      column.forEach((id, index) => positions.set(id, { x: 34 + rank * 178, y: top + index * rowGap }));
+    const captions = [];
+    for (const column of columnLayouts) {
+      const x = margin + column.rank * columnPitch;
+      let top = (height - column.height) / 2;
+      for (const row of column.rows) {
+        positions.set(row.id, { x, y: top + (row.height - nodeHeight) / 2 });
+        let captionTop = top + (row.height - row.captionsHeight) / 2;
+        for (const caption of row.captions) {
+          const y = captionTop + caption.height / 2;
+          captions.push({ ...caption, x: x + nodeWidth + columnGap / 2, y });
+          captionTop += caption.height + captionGap;
+        }
+        top += row.height + rowGap;
+      }
     }
 
     branchMapSvg.replaceChildren();
@@ -264,33 +312,44 @@
     branchMapSvg.style.width = `${width}px`;
     branchMapSvg.style.height = `${height}px`;
 
-    for (const edge of visibleEdges) {
+    const labels = [];
+    for (const { edge, lines, x, y, width: labelWidth, height: labelHeight } of captions) {
       const from = positions.get(edge.source);
       const to = positions.get(edge.target);
-      if (!from || !to) continue;
-      const parallelEdges = edgesByPair.get(`${edge.source}|${edge.target}`);
-      const offset = (parallelEdges.indexOf(edge) - (parallelEdges.length - 1) / 2) * 16;
       const unlocked = progress.unlockedBranches.has(edge.key);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       const x1 = from.x + nodeWidth;
-      const y1 = from.y + nodeHeight / 2 + offset;
+      const y1 = from.y + nodeHeight / 2;
       const x2 = to.x;
-      const y2 = to.y + nodeHeight / 2 + offset;
-      const bend = Math.max(24, (x2 - x1) * .48);
-      path.setAttribute('d', `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`);
+      const y2 = to.y + nodeHeight / 2;
+      const firstBend = (x - x1) * .55;
+      const lastBend = (x2 - x) * .55;
+      path.setAttribute('d', `M ${x1} ${y1} C ${x1 + firstBend} ${y1}, ${x - firstBend} ${y}, ${x} ${y} C ${x + lastBend} ${y}, ${x2 - lastBend} ${y2}, ${x2} ${y2}`);
       path.setAttribute('class', 'map-edge');
       path.dataset[unlocked ? 'unlocked' : 'seen'] = '';
       if (edge.chance !== null) path.dataset.rare = '';
       branchMapSvg.append(path);
-      const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       label.setAttribute('class', 'map-edge-label');
+      label.setAttribute('transform', `translate(${x} ${y})`);
       if (!unlocked) label.dataset.seen = '';
-      label.setAttribute('x', String((x1 + x2) / 2));
-      label.setAttribute('y', String((y1 + y2) / 2 - 5));
-      const suffix = edge.chance !== null ? ` ${percentage.format(edge.chance)}` : '';
-      label.textContent = `${Array.from(edge.label).slice(0, 9).join('')}${Array.from(edge.label).length > 9 ? '…' : ''}${suffix}`;
-      branchMapSvg.append(label);
+      const box = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      box.setAttribute('x', String(-labelWidth / 2));
+      box.setAttribute('y', String(-labelHeight / 2));
+      box.setAttribute('width', String(labelWidth));
+      box.setAttribute('height', String(labelHeight));
+      box.setAttribute('rx', '8');
+      label.append(box);
+      lines.forEach((line, index) => {
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('y', String((index - (lines.length - 1) / 2) * lineHeight));
+        text.textContent = line;
+        if (edge.chance !== null && index === lines.length - 1) text.dataset.chance = '';
+        label.append(text);
+      });
+      labels.push(label);
     }
+    branchMapSvg.append(...labels);
 
     for (const [id, point] of positions) {
       const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');

@@ -268,8 +268,11 @@ body:has(.scene-dialog[open]:not(.story-dialog)) { overflow: hidden; }
 .map-edge[data-seen] { stroke: #91ada3; stroke-width: 2.2; stroke-dasharray: 6 5; opacity: .85; }
 .map-edge[data-unlocked] { stroke: #9ee0a6; stroke-width: 2.6; opacity: .95; }
 .map-edge[data-rare] { stroke: #e0c77b; stroke-dasharray: 5 4; }
-.map-edge-label { fill: #eaf0d8; font: 12px "PingFang SC", "Microsoft YaHei", sans-serif; paint-order: stroke; stroke: #142b25; stroke-width: 4px; stroke-linejoin: round; }
-.map-edge-label[data-seen] { fill: #c4d8cf; }
+.map-edge-label rect { fill: #173830; stroke: #6b9b82; }
+.map-edge-label text { fill: #f0f6e7; font: 13px "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; dominant-baseline: central; }
+.map-edge-label[data-seen] rect { fill: #243b34; stroke: #617e71; }
+.map-edge-label[data-seen] text { fill: #d9e9de; }
+.map-edge-label text[data-chance] { fill: #f0da90; }
 .map-node rect { fill: #243b34; stroke: #778a7f; stroke-width: 1.2; }
 .map-node[data-visited] rect { fill: #2d5141; stroke: #a0d6a2; stroke-width: 2; }
 .map-node[data-current] rect { fill: #6b6339; stroke: #f0d77e; stroke-width: 2.5; }
