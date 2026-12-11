@@ -620,7 +620,7 @@
     aimThumb.setAttribute('aria-disabled', String(aimLocked()));
     if (mode !== 'story') return;
     const status = selectedChoice ? `已对准：${selectedChoice.label}`
-      : aimAngle === null ? '拖动滑钮瞄准荷叶' : '方向未对准';
+      : aimAngle === null ? '点击滑轨或拖动滑钮' : '方向未对准';
     if (aimStatus.textContent !== status) aimStatus.textContent = status;
     const angleText = aimAngle === 0 ? '正前方' : `向${aimAngle < 0 ? '左' : '右'} ${Math.abs(aimAngle)} 度`;
     aimThumb.setAttribute('aria-valuetext', aimAngle === null ? status : `${angleText}，${status}`);
@@ -1263,26 +1263,39 @@
     if (aimDrag?.id !== id) return;
     aimDrag = null;
     delete aimThumb.dataset.dragging;
-    if (aimThumb.hasPointerCapture(id)) aimThumb.releasePointerCapture(id);
+    if (aimTrack.hasPointerCapture(id)) aimTrack.releasePointerCapture(id);
   }
 
-  aimThumb.addEventListener('pointerdown', (event) => {
+  function pointerAimAngle(clientX) {
+    return aimDrag.angle + (clientX - aimDrag.startX) * aimDrag.degreesPerPixel;
+  }
+
+  aimTrack.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || aimDrag || !gameOpen || aimLocked() || modalOpen()) return;
+    const { left, width } = aimTrack.getBoundingClientRect();
+    if (!width) return;
+    const degreesPerPixel = 2 * aimLimit / width;
+    const angle = aimThumb.contains(event.target)
+      ? aimAngle ?? 0 : (event.clientX - left) * degreesPerPixel - aimLimit;
     event.preventDefault();
     aimThumb.focus({ preventScroll: true });
-    aimDrag = { id: event.pointerId, startX: event.clientX, angle: aimAngle ?? 0 };
+    aimDrag = { id: event.pointerId, startX: event.clientX, angle, degreesPerPixel, moved: false };
     aimThumb.dataset.dragging = '';
-    aimThumb.setPointerCapture(event.pointerId);
+    aimTrack.setPointerCapture(event.pointerId);
   });
-  aimThumb.addEventListener('pointermove', (event) => {
+  aimTrack.addEventListener('pointermove', (event) => {
     if (aimDrag?.id !== event.pointerId) return;
-    const delta = event.clientX - aimDrag.startX;
-    if (aimAngle === null && Math.abs(delta) < 2) return;
-    const width = aimTrack.getBoundingClientRect().width;
-    if (width) setStoryAim(aimDrag.angle + delta * 2 * aimLimit / width);
+    if (!aimDrag.moved && Math.abs(event.clientX - aimDrag.startX) < 2) return;
+    aimDrag.moved = true;
+    setStoryAim(pointerAimAngle(event.clientX));
   });
-  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    aimThumb.addEventListener(name, (event) => endAimDrag(event.pointerId));
+  aimTrack.addEventListener('pointerup', (event) => {
+    if (aimDrag?.id !== event.pointerId) return;
+    setStoryAim(pointerAimAngle(event.clientX));
+    endAimDrag(event.pointerId);
+  });
+  for (const name of ['pointercancel', 'lostpointercapture']) {
+    aimTrack.addEventListener(name, (event) => endAimDrag(event.pointerId));
   }
   aimThumb.addEventListener('keydown', (event) => {
     const changes = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2 };
