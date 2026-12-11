@@ -78,6 +78,8 @@
   const eggArt = byId('egg-art');
   const branchMapButton = byId('open-branch-map');
   const branchMapDialog = byId('branch-map-dialog');
+  const branchMapClose = byId('close-branch-map');
+  const branchMapViewport = byId('branch-map-viewport');
   const branchMapSvg = byId('branch-map-svg');
   const branchMapRoutes = byId('branch-map-routes');
   const rareEventDialog = byId('rare-event-dialog');
@@ -389,13 +391,20 @@
     }));
     const unlockedCount = progress.unlockedBranches.size;
     byId('branch-map-summary').textContent = `已到达 ${progress.visitedNodes.size} 个故事节点，走过 ${unlockedCount} 条路线，另有 ${visibleEdges.length - unlockedCount} 条已看到，完成 ${progress.endings.size} 个结局。`;
+    const current = positions.get(currentNode) || positions.get(story.start);
+    return { x: current.x + nodeWidth / 2, y: current.y + nodeHeight / 2 };
   }
 
   function openBranchMap() {
     if (!gameOpen || mode !== 'story' || branchMapDialog.open || cutTimer !== null || modalOpen()) return;
-    renderBranchMap();
+    const current = renderBranchMap();
     showModal(branchMapDialog);
-    byId('branch-map-title').focus({ preventScroll: true });
+    branchMapClose.focus({ preventScroll: true });
+    branchMapViewport.scrollTo({
+      left: current.x - branchMapViewport.clientWidth / 2,
+      top: current.y - branchMapViewport.clientHeight / 2,
+      behavior: 'instant',
+    });
   }
 
   function showRareEvent({ chance, description = '命运的支线悄悄打开了。', onContinue }) {
@@ -1393,13 +1402,14 @@
     restart();
   });
   endingDialog.addEventListener('cancel', (event) => event.preventDefault());
-  branchMapDialog.addEventListener('cancel', (event) => event.preventDefault());
   rareEventDialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     dismissRareEvent();
   });
   branchMapDialog.addEventListener('close', () => {
-    if (gameOpen && !modalOpen() && !completed) game.resume();
+    if (!gameOpen || mode !== 'story' || modalOpen() || completed) return;
+    game.resume();
+    branchMapButton.focus({ preventScroll: true });
   });
   endlessDialog.addEventListener('cancel', (event) => event.preventDefault());
   endlessUnlockDialog.addEventListener('cancel', (event) => {

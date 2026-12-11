@@ -18,14 +18,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=achievement-flip-1">
+  <link rel="stylesheet" href="style.css?v=map-glass-2">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
   <script src="charge-audio.js" defer></script>
   <script src="game.js?v=achievement-flip-1" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js?v=achievement-flip-1" defer></script>
+  <script src="app.js?v=map-glass-2" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -175,22 +175,22 @@
     </div>
   </dialog>
 
-  <dialog id="branch-map-dialog" class="scene-dialog branch-map-dialog" aria-labelledby="branch-map-title" aria-describedby="branch-map-summary">
+  <dialog id="branch-map-dialog" class="branch-map-dialog" aria-labelledby="branch-map-title" aria-describedby="branch-map-summary">
     <div class="scene-inner branch-map-sheet">
       <header class="branch-map-header">
         <div>
           <p class="scene-kicker">奶蛙修身记 · 探索记录</p>
-          <h2 id="branch-map-title" class="scene-title" tabindex="-1">分支地图</h2>
+          <h2 id="branch-map-title" class="scene-title">分支地图</h2>
           <p id="branch-map-summary" class="branch-map-summary"></p>
         </div>
-        <form method="dialog"><button id="close-branch-map" class="button button-scene-outline">返回游戏</button></form>
+        <form method="dialog"><button id="close-branch-map" class="button button-scene-outline" type="submit" autofocus>关闭地图</button></form>
       </header>
       <div class="branch-map-legend" aria-label="地图图例">
         <span><i class="legend-current" aria-hidden="true"></i>当前位置</span>
         <span><i class="legend-unlocked" aria-hidden="true"></i>已走过</span>
         <span><i class="legend-seen" aria-hidden="true"></i>已看到 · 未解锁</span>
       </div>
-      <div class="branch-map-viewport" tabindex="0" aria-label="可横向滚动的故事路线图">
+      <div id="branch-map-viewport" class="branch-map-viewport" tabindex="0" role="region" aria-label="可横向和纵向滚动的故事路线图">
         <svg id="branch-map-svg" role="img" aria-labelledby="branch-map-title branch-map-summary"></svg>
       </div>
       <ul id="branch-map-routes" class="visually-hidden" aria-label="已看到和已走过的路线"></ul>
