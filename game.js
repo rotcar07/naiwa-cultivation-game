@@ -23,13 +23,38 @@
     { left: [-81, -63], forward: [0, -197], right: [132, -89] },
     { left: [-139, -91], forward: [0, -136], right: [169, -108] },
   ];
-  const DIRECTION_MARKS = { left: '←', forward: '↑', right: '→' };
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const mix = (from, to, amount) => from + (to - from) * amount;
 
   function landingQuality(radius) {
     if (radius <= CENTER_RADIUS) return 'center';
     return radius <= 1 ? 'edge' : 'miss';
+  }
+
+  function wrapOptionText(ctx, value, maxWidth) {
+    const rows = [];
+    let row = '';
+    for (const character of Array.from(String(value ?? '').trim().replace(/\s+/g, ' '))) {
+      if (row && ctx.measureText(row + character).width > maxWidth) {
+        rows.push(row.trimEnd());
+        row = character.trimStart();
+      } else {
+        row += character;
+      }
+    }
+    if (row) rows.push(row.trimEnd());
+    if (rows.length <= 5) return rows;
+    const visible = rows.slice(0, 5);
+    const last = Array.from(visible[4]);
+    while (last.length && ctx.measureText(last.join('') + '…').width > maxWidth) last.pop();
+    visible[4] = last.join('') + '…';
+    return visible;
+  }
+
+  function overlapArea(rect, obstacle) {
+    const width = Math.min(rect.x + rect.width, obstacle.x + obstacle.width) - Math.max(rect.x, obstacle.x);
+    const height = Math.min(rect.y + rect.height, obstacle.y + obstacle.height) - Math.max(rect.y, obstacle.y);
+    return Math.max(0, width + 4) * Math.max(0, height + 4);
   }
 
   function prng(seed) {
@@ -250,6 +275,7 @@
       this.branches = [];
       this.branchDesigns = new Map();
       this.selectedBranch = null;
+      this.aim = null;
       this.score = 0;
       this.chargeStarted = null;
       this.charge = -1;
@@ -302,6 +328,7 @@
       }
       this.branches = branches;
       this.selectedBranch = null;
+      this.aim = null;
       if (clearLandingFeedback) {
         this.feedback = null;
         this.ripples = [];
@@ -312,12 +339,46 @@
     }
 
     selectBranch(id) {
-      if (this.paused || this.flight || this.splash || this.chargeStarted !== null) return false;
+      if (!this.endless || this.paused || this.flight || this.splash || this.chargeStarted !== null) return false;
       const branch = this.branches.find(option => option.id === id);
       if (!branch && id !== null) return false;
       this.selectedBranch = branch ?? null;
       this.draw();
       return true;
+    }
+
+    setAim(degrees) {
+      if (this.endless) return null;
+      if (this.paused || this.flight || this.splash) return this.selectedBranch?.id ?? null;
+      if (degrees === null && this.chargeStarted === null) {
+        this.aim = null;
+        this.selectedBranch = null;
+      } else if (Number.isFinite(degrees) && this.branches.length) {
+        const radians = clamp(degrees, -80, 80) * Math.PI / 180;
+        this.aim = { x: Math.sin(radians), y: -Math.cos(radians) };
+        this.selectedBranch = this.alignedBranch();
+      }
+      this.draw();
+      return this.selectedBranch?.id ?? null;
+    }
+
+    alignedBranch() {
+      const { aim, frog } = this;
+      let branch = null;
+      let bestRadius = 1;
+      for (const pad of this.branches) {
+        const dx = aim.x / pad.rx;
+        const dy = aim.y / pad.ry;
+        const x = (frog.x - pad.x) / pad.rx;
+        const y = (frog.y - pad.y) / pad.ry;
+        const distance = clamp(-(x * dx + y * dy) / (dx * dx + dy * dy), MIN_DISTANCE, MAX_DISTANCE);
+        const radius = Math.hypot(x + dx * distance, y + dy * distance);
+        if (radius <= bestRadius) {
+          bestRadius = radius;
+          branch = pad;
+        }
+      }
+      return branch;
     }
 
     getStats() {
@@ -351,8 +412,9 @@
     }
 
     press() {
+      const canAim = this.endless ? this.selectedBranch : this.aim && this.branches.length;
       if (!this.active || this.paused || this.flight || this.splash ||
-        !this.selectedBranch || this.chargeStarted !== null) return false;
+        !canAim || this.chargeStarted !== null) return false;
       this.chargeStarted = performance.now();
       this.updateCharge(0);
       if (this.state === 'ready') this.changeState('playing');
@@ -363,11 +425,13 @@
       if (!this.active || this.chargeStarted === null) return false;
       const power = this.readPower(performance.now());
       const destination = this.predictedLanding(power);
-      const radius = this.landingRadius(destination);
+      const { pad, radius } = this.landingAt(destination);
       const quality = landingQuality(radius);
       const precision = quality === 'miss' ? 0 : Math.round(100 - 35 * radius);
       const { x, y } = this.frog;
-      const branch = this.selectedBranch;
+      const branch = quality === 'miss'
+        ? this.selectedBranch ?? (radius <= 1.5 ? pad : null)
+        : pad;
       this.chargeStarted = null;
       this.updateCharge(0);
       this.flight = {
@@ -412,16 +476,30 @@
 
     predictedLanding(power) {
       const current = this.frog;
+      const distance = mix(MIN_DISTANCE, MAX_DISTANCE, power);
+      if (!this.endless) {
+        return { x: current.x + this.aim.x * distance, y: current.y + this.aim.y * distance };
+      }
       const next = this.selectedBranch;
       const dx = next.x - current.x;
       const dy = next.y - current.y;
-      const distance = mix(MIN_DISTANCE, MAX_DISTANCE, power) / Math.hypot(dx, dy);
-      return { x: current.x + dx * distance, y: current.y + dy * distance };
+      const progress = distance / Math.hypot(dx, dy);
+      return { x: current.x + dx * progress, y: current.y + dy * progress };
     }
 
-    landingRadius(point) {
-      const next = this.selectedBranch;
-      return Math.hypot((point.x - next.x) / next.rx, (point.y - next.y) / next.ry);
+    landingAt(point) {
+      const candidates = this.endless ? [this.selectedBranch] : this.branches;
+      let pad = null;
+      let radius = Infinity;
+      for (const branch of candidates) {
+        if (!branch) continue;
+        const normalized = Math.hypot((point.x - branch.x) / branch.rx, (point.y - branch.y) / branch.ry);
+        if (normalized < radius) {
+          radius = normalized;
+          pad = branch;
+        }
+      }
+      return { pad, radius };
     }
 
     resize() {
@@ -516,7 +594,7 @@
 
     finishFlight(flight) {
       const { branch, quality, precision, end: { x, y } } = flight;
-      const name = branch.label;
+      const name = branch?.label ?? '';
       const hit = quality !== 'miss';
       this.flight = null;
       this.stats.attempts += 1;
@@ -534,6 +612,7 @@
         this.branches = [];
         this.branchDesigns.clear();
         this.selectedBranch = null;
+        this.aim = null;
         this.ripples.push({ x, y, age: 0, duration: 670, size: 1 });
         this.onScore(this.score, this.best);
       } else {
@@ -542,7 +621,7 @@
         this.ripples.push({ x, y, age: 0, duration: 910, size: 1.45 });
         this.changeState('retrying');
       }
-      this.onLanding({ hit, quality, precision, branchId: branch.id, name, score: this.score, x, y });
+      this.onLanding({ hit, quality, precision, branchId: branch?.id ?? null, name, score: this.score, x, y });
     }
 
     draw() {
@@ -561,11 +640,13 @@
       this.drawPad(this.currentPad);
       this.drawRipples();
       if (this.chargeStarted !== null) this.drawAim();
+      else if (!this.endless && this.aim && !this.flight && !this.splash) this.drawDirectionGuide();
       if (this.splash) {
         this.drawSplash();
       } else {
         this.drawFrog();
       }
+      if (!this.endless && this.branches.length) this.drawBranchLabels(scale);
       if (this.feedback) this.drawFeedback(scale);
       ctx.restore();
     }
@@ -649,21 +730,8 @@
       ellipse(ctx, -16, -13, 1.15, 0.75, 'rgba(255,255,215,.48)');
       ellipse(ctx, 17, 13, 1.1, 0.68, 'rgba(255,255,215,.45)');
       drawOrnament(ctx, pad.ornament, angle);
-      if (!current) {
-        if (!this.endless) this.drawBranchMark(-25, 2, DIRECTION_MARKS[pad.direction], selected);
-        if (selected) this.drawTarget(0, 0);
-      }
+      if (!current && selected) this.drawTarget(0, 0);
       ctx.restore();
-    }
-
-    drawBranchMark(x, y, label, selected) {
-      const { ctx } = this;
-      ellipse(ctx, x, y, 9, 8, selected ? '#fff2bf' : '#d6e9b8', 'rgba(49, 105, 73, .25)');
-      ctx.fillStyle = '#315942';
-      ctx.font = 'bold 13px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, y);
     }
 
     drawTarget(x, y) {
@@ -682,6 +750,33 @@
       ctx.fill();
     }
 
+    drawDirectionGuide() {
+      const { ctx, frog, aim, selectedBranch } = this;
+      const distance = selectedBranch
+        ? (selectedBranch.x - frog.x) * aim.x + (selectedBranch.y - frog.y) * aim.y - 13
+        : 110;
+      const x = frog.x + aim.x * distance;
+      const y = frog.y + aim.y * distance;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(40, 90, 66, .6)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(frog.x + aim.x * 16, frog.y + aim.y * 16);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.strokeStyle = '#fff7d2';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x - aim.x * 11 - aim.y * 4, y - aim.y * 11 + aim.x * 4);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x - aim.x * 11 + aim.y * 4, y - aim.y * 11 - aim.x * 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawAim() {
       const { ctx } = this;
       const { power } = this;
@@ -694,11 +789,111 @@
         const y = mix(this.frog.y, target.y, step) - Math.sin(Math.PI * step) * (12 + power * 42);
         ellipse(ctx, x, y, 1.8, 1.65, 'rgba(255, 250, 218, .72)');
       }
-      const quality = landingQuality(this.landingRadius(target));
+      const { pad, radius } = this.landingAt(target);
+      const quality = landingQuality(radius);
       const marker = { center: '#fcffe6', edge: '#fff0ae', miss: '#ffe6d6' }[quality];
-      const guideScale = Math.max(0.72, this.selectedBranch.rx / RADIUS_X);
+      const guideScale = Math.max(0.72, (pad?.rx ?? RADIUS_X) / RADIUS_X);
       ellipse(ctx, target.x, target.y, 7 * guideScale, 3.8 * guideScale, 'rgba(255, 247, 185, .42)', marker, 1.4);
       ellipse(ctx, target.x, target.y, 2.1 * guideScale, 1.25 * guideScale, marker);
+    }
+
+    drawBranchLabels(scale) {
+      const { ctx, width, height, ratio, camera } = this;
+      const margin = 8;
+      const gap = 11;
+      const fontSize = width < 500 ? 14 : 15;
+      const lineHeight = fontSize + 4;
+      const maxWidth = Math.max(24, Math.min(220, width * (width < 500 ? 0.42 : 0.28)));
+      const project = (pad) => ({
+        x: width / 2 + (pad.x - camera.x) * scale,
+        y: height * 0.69 + (pad.y - camera.y) * scale,
+        rx: pad.rx * scale,
+        ry: pad.ry * scale,
+      });
+      const pads = this.branches.map(project);
+      const current = project(this.currentPad);
+      const obstacles = pads.map(({ x, y, rx, ry }) => ({
+        x: x - rx, y: y - ry - 2, width: rx * 2, height: ry * 2 + 4,
+      }));
+      obstacles.push({
+        x: current.x - 29 * scale, y: current.y - 68 * scale,
+        width: 75 * scale, height: (68 + this.currentPad.ry) * scale,
+      });
+
+      ctx.save();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.font = `700 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+      if (this.labelCache?.branches !== this.branches || this.labelCache.width !== width) {
+        this.labelCache = {
+          branches: this.branches, width,
+          rows: this.branches.map((branch) => wrapOptionText(ctx, branch.label, maxWidth - 18)),
+        };
+      }
+      const calls = [];
+      for (const [index, branch] of this.branches.entries()) {
+        const rows = this.labelCache.rows[index];
+        if (!rows.length) continue;
+        const pad = pads[index];
+        const w = Math.max(34, Math.ceil(Math.max(...rows.map((row) => ctx.measureText(row).width))) + 18);
+        const h = rows.length * lineHeight + 12;
+        const left = pad.x - pad.rx - gap - w;
+        const right = pad.x + pad.rx + gap;
+        const above = pad.y - pad.ry - gap - h;
+        const below = pad.y + pad.ry + gap;
+        const options = [
+          [pad.x < width / 2 ? left : right, pad.y - h / 2],
+          [pad.x - w / 2, above], [pad.x - w / 2, below],
+          [pad.x < width / 2 ? right : left, pad.y - h / 2],
+          [pad.x - w, above], [pad.x, above], [pad.x - w, below], [pad.x, below],
+          [pad.x - w / 2, above - 32], [pad.x - w / 2, below + 32],
+        ];
+        let rect;
+        let bestCost = Infinity;
+        for (const [px, py] of options) {
+          const x = clamp(px, margin, Math.max(margin, width - w - margin));
+          const y = clamp(py, margin, Math.max(margin, height - h - margin));
+          const candidate = { x, y, width: w, height: h };
+          const distance = Math.hypot(x + w / 2 - pad.x, y + h / 2 - pad.y);
+          const collisions = obstacles.reduce((total, obstacle) => total + overlapArea(candidate, obstacle), 0);
+          const cost = collisions * 8 + distance;
+          if (cost >= bestCost) continue;
+          bestCost = cost;
+          rect = candidate;
+        }
+        obstacles.push(rect);
+        calls.push({ pad, rect, rows, selected: branch === this.selectedBranch });
+      }
+
+      for (const { pad, rect, selected } of calls) {
+        const x = clamp(pad.x, rect.x + 5, rect.x + rect.width - 5);
+        const y = clamp(pad.y, rect.y + 4, rect.y + rect.height - 4);
+        const offsetX = x - pad.x;
+        const offsetY = y - pad.y;
+        const radius = Math.hypot(offsetX / pad.rx, offsetY / pad.ry);
+        if (radius <= 1) continue;
+        ctx.strokeStyle = selected ? '#fff2b1' : 'rgba(39, 84, 63, .72)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(pad.x + offsetX / radius, pad.y + offsetY / radius);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const { rect, rows, selected } of calls) {
+        ctx.beginPath();
+        ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 9);
+        ctx.fillStyle = selected ? '#fff0b9' : '#28523f';
+        ctx.fill();
+        ctx.strokeStyle = selected ? '#a27736' : '#cadea9';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = selected ? '#283e2d' : '#fffbed';
+        for (const [index, row] of rows.entries()) {
+          ctx.fillText(row, rect.x + rect.width / 2, rect.y + 6 + lineHeight * (index + 0.5));
+        }
+      }
+      ctx.restore();
     }
 
     drawFeedback(scale) {

@@ -96,17 +96,29 @@
     <section class="game-panel" aria-label="奶蛙修身记跳跃游戏">
       <div class="game-stage">
         <canvas id="game-canvas" aria-label="荷塘游戏画面">请使用支持 Canvas 的浏览器试玩。</canvas>
-        <span class="goal-pill" id="game-goal" hidden></span>
         <div id="attendance-warning" class="attendance-warning" role="status" aria-live="polite" aria-atomic="true" hidden>
           <span id="attendance-text"></span>
           <strong id="attendance-progress"></strong>
         </div>
       </div>
-      <div id="branch-controls" class="branch-controls" role="group" aria-label="选择落脚方向"></div>
+      <section id="aim-controls" class="aim-controls" aria-label="方向瞄准">
+        <div class="aim-readout">
+          <span class="aim-label" aria-hidden="true">方向</span>
+          <p id="aim-status" class="aim-status" role="status" aria-atomic="true">拖动圆点，瞄准荷叶</p>
+        </div>
+        <div class="aim-rail">
+          <div id="aim-track" class="aim-track">
+            <div class="aim-ticks" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div id="aim-thumb" class="aim-thumb" tabindex="0" role="slider" aria-label="跳跃方向" aria-orientation="horizontal" aria-valuemin="-80" aria-valuemax="80" aria-valuenow="0" aria-describedby="branch-options-text"></div>
+          </div>
+          <div class="aim-markings" aria-hidden="true"><span>↖ 左</span><span>↑ 前</span><span>右 ↗</span></div>
+        </div>
+        <p id="branch-options-text" class="visually-hidden"></p>
+      </section>
       <div class="game-controls">
         <div class="controls-copy">
           <strong>按住蓄力，松开起跳</strong>
-          <span class="story-instructions">选好荷叶后，可长按画面或空格键。越靠近荷叶中心，落点分越高。</span>
+          <span class="story-instructions">先拖动方向滑块瞄准荷叶，再长按画面或空格键。越靠近荷叶中心，落点分越高。</span>
           <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
         </div>
         <div class="charge" aria-hidden="true">
@@ -249,6 +261,20 @@
       <div class="egg-actions">
         <button id="egg-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="endless-unlock-dialog" class="scene-dialog endless-unlock-dialog" aria-labelledby="endless-unlock-title" aria-describedby="endless-unlock-copy">
+    <div class="endless-unlock-sky" aria-hidden="true">
+      <div class="endless-unlock-sun"></div>
+      <div class="endless-unlock-ripples"><i></i><i></i><i></i></div>
+      <div class="endless-unlock-shimmers"><i></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="endless-unlock-content">
+      <div class="endless-unlock-lily" aria-hidden="true"></div>
+      <h2 id="endless-unlock-title" class="scene-title" tabindex="-1">无尽模式已解锁</h2>
+      <p id="endless-unlock-copy">回到首页开启无尽模式，沿着荷叶挑战最高分。</p>
+      <button id="endless-unlock-continue" class="button button-lime" type="button">查看本局报告</button>
     </div>
   </dialog>
 

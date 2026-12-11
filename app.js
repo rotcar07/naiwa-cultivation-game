@@ -1,11 +1,8 @@
 (() => {
   const story = window.FrogStory;
   const courseName = '大学生思想文化素养';
-  const directions = {
-    left: { arrow: '←', name: '左侧' },
-    forward: { arrow: '↑', name: '前方' },
-    right: { arrow: '→', name: '右侧' },
-  };
+  const aimLimit = 80;
+  const directions = { left: '左侧', forward: '前方', right: '右侧' };
   const courseTopics = ['文以载道', '凝道成德', '修身为本', '家国情怀', '法者法之端', '科技与人文', '审美与境界', '道并行而不相悖'];
   const eggLines = ['经过你持续不断的努力', '你成功翘掉了所有课程', '不过我相信你只是“我没扫码”而已啦~'];
   const eggCueDurations = [4400, 5000, 5800];
@@ -61,13 +58,17 @@
   const jump = byId('jump');
   const soundSwitch = byId('sound-switch');
   const chargeAudio = new window.ChargeAudio();
-  const goal = byId('game-goal');
   const announcement = byId('game-announcement');
-  const branchControls = byId('branch-controls');
+  const aimTrack = byId('aim-track');
+  const aimThumb = byId('aim-thumb');
+  const aimStatus = byId('aim-status');
+  const branchOptionsText = byId('branch-options-text');
   const storyDialog = byId('story-dialog');
   const endingDialog = byId('ending-dialog');
   const eggDialog = byId('egg-dialog');
   const endlessDialog = byId('endless-dialog');
+  const endlessUnlockDialog = byId('endless-unlock-dialog');
+  const endlessUnlockContinue = byId('endless-unlock-continue');
   const unlockDialog = byId('unlock-dialog');
   const collection = byId('frog-collection');
   const collectionButton = byId('open-collection');
@@ -83,7 +84,7 @@
   const rareEventTitle = byId('rare-event-title');
   const rareEventChance = byId('rare-event-chance');
   const rareEventContinue = byId('rare-event-continue');
-  const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, unlockDialog, branchMapDialog, rareEventDialog];
+  const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, endlessUnlockDialog, unlockDialog, branchMapDialog, rareEventDialog];
   const unlockEffects = new window.CollectibleFX(byId('unlock-particles'));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const shotPositions = new Map();
@@ -100,12 +101,16 @@
   let stance;
   let choices = [];
   let selectedChoice = null;
+  let aimAngle = null;
+  let aimDrag = null;
+  let storyFlight = false;
   let completed = false;
   let retrying = false;
   let narration = null;
   let lastShot;
   let storyExit = null;
   let unlockAccepted;
+  let endlessUnlockFeedback;
   let reportTimer;
   let attendanceTimer;
   let detourSeen = false;
@@ -165,11 +170,12 @@
         visitedNodes,
         seenBranches,
         unlockedBranches,
+        endlessUnlockSeen: typeof record?.endlessUnlockSeen === 'boolean' ? record.endlessUnlockSeen : endings.size > 0,
         laugh: record?.laugh === true,
         soundEnabled: record?.soundEnabled !== false,
       };
     } catch {
-      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), visitedNodes: new Set(), seenBranches: new Set(), unlockedBranches: new Set(), laugh: false, soundEnabled: true };
+      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), visitedNodes: new Set(), seenBranches: new Set(), unlockedBranches: new Set(), endlessUnlockSeen: false, laugh: false, soundEnabled: true };
     }
   }
 
@@ -604,23 +610,41 @@
     }
   }
 
-  function setGoal() {
-    jump.disabled = !selectedChoice || cutTimer !== null || completed || retrying;
-    for (const button of branchControls.querySelectorAll('button')) {
-      button.disabled = retrying || cutTimer !== null || completed;
-    }
-    goal.hidden = mode === 'endless' || !selectedChoice;
-    goal.textContent = selectedChoice ? `目标 · ${directions[selectedChoice.direction].name}荷叶` : '';
+  function aimLocked() {
+    return mode !== 'story' || !choices.length || storyFlight || retrying || cutTimer !== null || completed || activeInput !== null;
   }
 
-  function chooseBranch(choice) {
-    if (activeInput !== null || cutTimer !== null || !game.selectBranch(choice.id)) return;
-    selectedChoice = choice;
-    for (const button of branchControls.querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.dataset.branch === choice.id));
-    }
+  function setGoal() {
+    const ready = mode === 'endless' ? selectedChoice !== null : aimAngle !== null && !storyFlight;
+    jump.disabled = !ready || cutTimer !== null || completed || retrying;
+    aimThumb.setAttribute('aria-disabled', String(aimLocked()));
+    if (mode !== 'story') return;
+    const status = selectedChoice ? `已对准：${selectedChoice.label}`
+      : aimAngle === null ? '拖动滑钮瞄准荷叶' : '方向未对准';
+    if (aimStatus.textContent !== status) aimStatus.textContent = status;
+    const angleText = aimAngle === 0 ? '正前方' : `向${aimAngle < 0 ? '左' : '右'} ${Math.abs(aimAngle)} 度`;
+    aimThumb.setAttribute('aria-valuetext', aimAngle === null ? status : `${angleText}，${status}`);
+  }
+
+  function showAimPosition(angle) {
+    aimTrack.style.setProperty('--aim-position', `${50 + angle * 50 / aimLimit}%`);
+    aimThumb.setAttribute('aria-valuenow', String(angle));
+  }
+
+  function resetAim() {
+    aimAngle = null;
+    selectedChoice = null;
+    showAimPosition(0);
+  }
+
+  function setStoryAim(value) {
+    const angle = Math.max(-aimLimit, Math.min(aimLimit, Math.round(value)));
+    if (aimAngle === angle) return;
+    aimAngle = angle;
+    const branchId = game.setAim(angle);
+    selectedChoice = choices.find(({ id }) => id === branchId) || null;
+    showAimPosition(angle);
     setGoal();
-    jump.focus({ preventScroll: true });
   }
 
   function renderNode() {
@@ -639,27 +663,8 @@
     const previouslySeen = progress.seenBranches.size;
     for (const choice of choices) progress.seenBranches.add(branchKey(currentNode, choice.id, choice.to));
     if (nodeChanged || progress.seenBranches.size !== previouslySeen) saveProgress();
-    selectedChoice = null;
-    branchControls.replaceChildren();
-    for (const choice of choices) {
-      const direction = directions[choice.direction];
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'branch-option';
-      button.dataset.branch = choice.id;
-      button.setAttribute('aria-pressed', 'false');
-      const arrow = document.createElement('span');
-      arrow.className = 'branch-direction';
-      arrow.textContent = direction.arrow;
-      arrow.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span');
-      label.className = 'branch-label';
-      label.textContent = choice.label;
-      button.setAttribute('aria-label', `${direction.name}，${choice.label}`);
-      button.append(arrow, label);
-      button.addEventListener('click', () => chooseBranch(choice));
-      branchControls.append(button);
-    }
+    resetAim();
+    branchOptionsText.textContent = choices.map(({ direction, label }) => `${directions[direction]}：${label}`).join('。');
     game.setBranches(choices, { clearLandingFeedback: true });
     setGoal();
   }
@@ -718,7 +723,7 @@
     function returnToPond() {
       storyDialog.close();
       game.resume();
-      branchControls.querySelector('button')?.focus({ preventScroll: true });
+      aimThumb.focus({ preventScroll: true });
     }
 
     if (reducedMotion.matches) {
@@ -906,9 +911,9 @@
     narrate(endingDialog, 'ending', ending.text, () => {
       const achievements = newlyEarned.length ? `新成就：${newlyEarned.join('、')}。` : '';
       announcement.textContent = `已达成结局「${ending.title}」。${achievements}`;
+      const afterCollectible = () => showEndingFollowup(feedback);
       if (!isNew) {
-        showPrecisionReport(feedback);
-        byId('report-title').focus({ preventScroll: true });
+        afterCollectible();
         return;
       }
 
@@ -916,9 +921,33 @@
       showUnlock({
         title: ending.collectible, mark: ending.mark, theme: ending.theme,
         description: ending.title, image: endingPortrait(id),
-        onAccept: () => showPrecisionReport(feedback),
+        onAccept: afterCollectible,
       });
     });
+  }
+
+  function showEndingFollowup(feedback) {
+    if (progress.endlessUnlockSeen) {
+      showPrecisionReport(feedback);
+      byId('report-title').focus({ preventScroll: true });
+      return;
+    }
+    endingDialog.dataset.phase = 'interlude';
+    endlessUnlockFeedback = feedback;
+    showModal(endlessUnlockDialog);
+    progress.endlessUnlockSeen = true;
+    saveProgress();
+    endlessUnlockContinue.focus({ preventScroll: true });
+  }
+
+  function finishEndlessUnlock() {
+    if (!endlessUnlockDialog.open) return;
+    const feedback = endlessUnlockFeedback;
+    endlessUnlockFeedback = undefined;
+    endlessUnlockDialog.close();
+    if (!feedback || !endingDialog.open) return;
+    showPrecisionReport(feedback);
+    byId('report-title').focus({ preventScroll: true });
   }
 
   function showPrecisionReport({ lines, farewell }) {
@@ -959,11 +988,8 @@
   function dismissUnlock() {
     const advance = unlockAccepted;
     unlockAccepted = undefined;
-    advance?.();
     unlockDialog.close();
-    if (advance && endingDialog.open && endingDialog.dataset.phase === 'report') {
-      byId('report-title').focus({ preventScroll: true });
-    }
+    advance?.();
   }
 
   function showEndlessResult() {
@@ -994,6 +1020,7 @@
   }
 
   function announceLanding({ hit, branchId, precision }) {
+    storyFlight = false;
     if (!hit) {
       if (mode === 'endless') {
         announcement.textContent = `落水，本局跳中 ${runScore} 片。`;
@@ -1051,8 +1078,8 @@
     }
     const mapBranchChanged = unlockBranch(currentNode, choice.id, destination);
     if (mapBranchChanged) saveProgress();
-    branchControls.replaceChildren();
-    selectedChoice = null;
+    resetAim();
+    branchOptionsText.textContent = '';
     completed = Object.hasOwn(story.endings, destination);
     if (completed) {
       const endingChanged = markVisitedNode(destination);
@@ -1095,7 +1122,8 @@
     currentNode = story.start;
     stance = undefined;
     choices = [];
-    selectedChoice = null;
+    resetAim();
+    storyFlight = false;
     detourSeen = false;
     inDetour = false;
     ddlOptions.hidden = true;
@@ -1104,7 +1132,7 @@
     byId('game-title').textContent = mode === 'endless' ? '无尽模式' : '奶蛙修身记';
     completed = false;
     retrying = false;
-    branchControls.replaceChildren();
+    branchOptionsText.textContent = '';
     announcement.textContent = '';
     game.setEndless(mode === 'endless');
     game.reset();
@@ -1160,6 +1188,7 @@
       storyExit = null;
       rareEventAction = null;
       unlockAccepted = undefined;
+      endlessUnlockFeedback = undefined;
       stopNarration();
       cancelInput();
       for (const dialog of dialogs) if (dialog.open) dialog.close();
@@ -1199,10 +1228,11 @@
   }
 
   function startInput(input) {
-    if (activeInput !== null || !gameOpen || jump.disabled || modalOpen()) return false;
+    if (activeInput !== null || aimDrag || !gameOpen || jump.disabled || modalOpen()) return false;
     if (game.press() === false) return false;
     activeInput = input;
     jump.dataset.charging = '';
+    if (mode === 'story') setGoal();
     if (progress.soundEnabled) chargeAudio.start();
     return true;
   }
@@ -1212,16 +1242,57 @@
     activeInput = null;
     delete jump.dataset.charging;
     chargeAudio.stop();
-    game.release();
+    const released = game.release();
+    if (mode === 'story') {
+      storyFlight = released;
+      setGoal();
+    }
   }
 
   function cancelInput() {
+    if (aimDrag) endAimDrag(aimDrag.id);
     if (activeInput === null) return;
     activeInput = null;
     delete jump.dataset.charging;
     chargeAudio.stop();
     game.cancel();
+    if (mode === 'story') setGoal();
   }
+
+  function endAimDrag(id) {
+    if (aimDrag?.id !== id) return;
+    aimDrag = null;
+    delete aimThumb.dataset.dragging;
+    if (aimThumb.hasPointerCapture(id)) aimThumb.releasePointerCapture(id);
+  }
+
+  aimThumb.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || aimDrag || !gameOpen || aimLocked() || modalOpen()) return;
+    event.preventDefault();
+    aimThumb.focus({ preventScroll: true });
+    aimDrag = { id: event.pointerId, startX: event.clientX, angle: aimAngle ?? 0 };
+    aimThumb.dataset.dragging = '';
+    aimThumb.setPointerCapture(event.pointerId);
+  });
+  aimThumb.addEventListener('pointermove', (event) => {
+    if (aimDrag?.id !== event.pointerId) return;
+    const delta = event.clientX - aimDrag.startX;
+    if (aimAngle === null && Math.abs(delta) < 2) return;
+    const width = aimTrack.getBoundingClientRect().width;
+    if (width) setStoryAim(aimDrag.angle + delta * 2 * aimLimit / width);
+  });
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    aimThumb.addEventListener(name, (event) => endAimDrag(event.pointerId));
+  }
+  aimThumb.addEventListener('keydown', (event) => {
+    const changes = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2 };
+    if (!Object.hasOwn(changes, event.key) && event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    if (!gameOpen || aimLocked() || modalOpen()) return;
+    if (event.key === 'Home') setStoryAim(-aimLimit);
+    else if (event.key === 'End') setStoryAim(aimLimit);
+    else setStoryAim((aimAngle ?? 0) + changes[event.key]);
+  });
 
   for (const control of [canvas, jump]) {
     control.addEventListener('pointerdown', (event) => {
@@ -1271,6 +1342,7 @@
   collectionButton.addEventListener('click', openCollection);
   branchMapButton.addEventListener('click', openBranchMap);
   rareEventContinue.addEventListener('click', dismissRareEvent);
+  endlessUnlockContinue.addEventListener('click', finishEndlessUnlock);
   byId('open-achievements').addEventListener('click', openAchievements);
   for (const prefix of ['story', 'ending', 'egg']) {
     const dialog = byId(`${prefix}-dialog`);
@@ -1291,6 +1363,10 @@
     if (gameOpen && !modalOpen() && !completed) game.resume();
   });
   endlessDialog.addEventListener('cancel', (event) => event.preventDefault());
+  endlessUnlockDialog.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    finishEndlessUnlock();
+  });
   eggDialog.addEventListener('cancel', (event) => event.preventDefault());
   storyDialog.addEventListener('cancel', (event) => {
     event.preventDefault();
