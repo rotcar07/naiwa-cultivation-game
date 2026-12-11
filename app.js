@@ -110,7 +110,7 @@
   let lastShot;
   let storyExit = null;
   let unlockAccepted;
-  let endlessUnlockFeedback;
+  let endlessUnlockNext;
   let reportTimer;
   let attendanceTimer;
   let detourSeen = false;
@@ -436,15 +436,21 @@
     dialog.showModal();
   }
 
-  function showUnlock({ title, mark, theme, description, image, replay = false, actionLabel, onAccept }) {
+  function showUnlock({ title, mark, theme, description, image, achievementCount, replay = false, actionLabel, onAccept }) {
+    const achievement = achievementCount !== undefined;
     unlockAccepted = onAccept;
     unlockDialog.dataset.theme = theme;
-    byId('unlock-kicker').textContent = replay ? '图鉴重播' : '图鉴解锁';
+    unlockDialog.dataset.kind = achievement ? 'achievement' : 'collectible';
+    byId('unlock-kicker').textContent = achievement ? `成就解锁${achievementCount}` : replay ? '图鉴重播' : '图鉴解锁';
     byId('unlock-close').textContent = actionLabel || (replay ? '返回' : '收下图鉴');
     byId('unlock-title').textContent = title;
     byId('unlock-mark').textContent = mark;
     byId('unlock-description').textContent = description;
-    byId('unlock-art').src = image;
+    const portrait = byId('unlock-art');
+    portrait.hidden = achievement;
+    byId('unlock-achievement-art').hidden = !achievement;
+    if (achievement) byId('unlock-achievement-mark').textContent = mark;
+    else portrait.src = image;
     showModal(unlockDialog);
     unlockEffects.play(theme);
   }
@@ -744,9 +750,9 @@
     }, () => {});
   }
 
-  function showEgg(endsRun = false) {
+  function showEgg(endsRun = false, newlyEarned = []) {
     narrate(eggDialog, 'egg', eggLines, () => {
-      showUnlock({
+      showAchievementUnlocks(newlyEarned, () => showUnlock({
         title: '奶蛙大笑', mark: '笑', theme: 'amber',
         description: '八次签到失败 · 彩蛋图鉴', image: eggArt.src,
         replay: !endsRun || progress.laugh,
@@ -758,7 +764,7 @@
           saveProgress();
           location.hash = 'home';
         },
-      });
+      }));
     });
   }
 
@@ -843,9 +849,22 @@
     for (const id of ids) {
       if (progress.achievements.has(id)) continue;
       progress.achievements.add(id);
-      newlyEarned.push(story.achievements[id].title);
+      newlyEarned.push(story.achievements[id]);
     }
     return newlyEarned;
+  }
+
+  function showAchievementUnlocks(achievements, onDone, index = 0) {
+    if (index === achievements.length) {
+      onDone();
+      return;
+    }
+    showUnlock({
+      ...achievements[index],
+      achievementCount: achievements.length > 1 ? ` · ${index + 1} / ${achievements.length}` : '',
+      actionLabel: index + 1 < achievements.length ? '下一枚成就' : '收下成就',
+      onAccept: () => showAchievementUnlocks(achievements, onDone, index + 1),
+    });
   }
 
   function openAchievements() {
@@ -909,9 +928,10 @@
     byId('result-average').textContent = `中心 ${centerHits} 次，擦边 ${edgeHits} 次。平均落点 ${average.toFixed(1)} 分，含落水 0 分。`;
 
     narrate(endingDialog, 'ending', ending.text, () => {
-      const achievements = newlyEarned.length ? `新成就：${newlyEarned.join('、')}。` : '';
+      const awards = newlyEarned.map(({ title }) => title).join('、');
+      const achievements = awards ? `新成就：${awards}。` : '';
       announcement.textContent = `已达成结局「${ending.title}」。${achievements}`;
-      const afterCollectible = () => showEndingFollowup(feedback);
+      const afterCollectible = () => showEndingFollowup(feedback, newlyEarned);
       if (!isNew) {
         afterCollectible();
         return;
@@ -926,14 +946,18 @@
     });
   }
 
-  function showEndingFollowup(feedback) {
-    if (progress.endlessUnlockSeen) {
+  function showEndingFollowup(feedback, newlyEarned) {
+    endingDialog.dataset.phase = 'interlude';
+    const continueToReport = () => showAchievementUnlocks(newlyEarned, () => {
       showPrecisionReport(feedback);
       byId('report-title').focus({ preventScroll: true });
+    });
+    if (progress.endlessUnlockSeen) {
+      continueToReport();
       return;
     }
-    endingDialog.dataset.phase = 'interlude';
-    endlessUnlockFeedback = feedback;
+    endlessUnlockNext = continueToReport;
+    endlessUnlockContinue.textContent = newlyEarned.length ? '继续领奖' : '查看本局报告';
     showModal(endlessUnlockDialog);
     progress.endlessUnlockSeen = true;
     saveProgress();
@@ -942,12 +966,10 @@
 
   function finishEndlessUnlock() {
     if (!endlessUnlockDialog.open) return;
-    const feedback = endlessUnlockFeedback;
-    endlessUnlockFeedback = undefined;
+    const next = endlessUnlockNext;
+    endlessUnlockNext = undefined;
     endlessUnlockDialog.close();
-    if (!feedback || !endingDialog.open) return;
-    showPrecisionReport(feedback);
-    byId('report-title').focus({ preventScroll: true });
+    if (endingDialog.open) next?.();
   }
 
   function showPrecisionReport({ lines, farewell }) {
@@ -989,7 +1011,11 @@
     const advance = unlockAccepted;
     unlockAccepted = undefined;
     unlockDialog.close();
-    advance?.();
+    if (advance) {
+      // Resolve the closed layout so a following award starts the flip from the beginning.
+      void unlockDialog.offsetWidth;
+      advance();
+    }
   }
 
   function showEndlessResult() {
@@ -1033,9 +1059,9 @@
       showAttendanceFailure(misses);
       if (misses >= courseTopics.length) {
         completed = true;
-        awardAchievements(['missedScan', 'perfectAbsence']);
+        const newlyEarned = awardAchievements(['missedScan', 'perfectAbsence']);
         saveProgress();
-        afterLanding(() => showEgg(true), 1250);
+        afterLanding(() => showEgg(true, newlyEarned), 1250);
         return;
       }
 
@@ -1188,7 +1214,7 @@
       storyExit = null;
       rareEventAction = null;
       unlockAccepted = undefined;
-      endlessUnlockFeedback = undefined;
+      endlessUnlockNext = undefined;
       stopNarration();
       cancelInput();
       for (const dialog of dialogs) if (dialog.open) dialog.close();

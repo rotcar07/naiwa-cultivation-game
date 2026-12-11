@@ -751,10 +751,8 @@
     }
 
     drawDirectionGuide() {
-      const { ctx, frog, aim, selectedBranch } = this;
-      const distance = selectedBranch
-        ? (selectedBranch.x - frog.x) * aim.x + (selectedBranch.y - frog.y) * aim.y - 13
-        : 110;
+      const { ctx, frog, aim } = this;
+      const distance = 64;
       const x = frog.x + aim.x * distance;
       const y = frog.y + aim.y * distance;
       ctx.save();
@@ -762,7 +760,7 @@
       ctx.lineWidth = 4;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.moveTo(frog.x + aim.x * 16, frog.y + aim.y * 16);
+      ctx.moveTo(frog.x + aim.x * 12, frog.y + aim.y * 12);
       ctx.lineTo(x, y);
       ctx.stroke();
       ctx.strokeStyle = '#fff7d2';
@@ -782,11 +780,12 @@
       const { power } = this;
       const target = this.predictedLanding(power);
       const distance = Math.hypot(target.x - this.frog.x, target.y - this.frog.y);
-      const amount = Math.floor(distance / 15);
+      const amount = Math.floor(distance / (this.endless ? 15 : 10));
       for (let index = 2; index < amount; index += 1) {
         const step = index / amount;
         const x = mix(this.frog.x, target.x, step);
         const y = mix(this.frog.y, target.y, step) - Math.sin(Math.PI * step) * (12 + power * 42);
+        if (!this.endless && Math.hypot(x - this.frog.x, y - this.frog.y) > 68) break;
         ellipse(ctx, x, y, 1.8, 1.65, 'rgba(255, 250, 218, .72)');
       }
       const { pad, radius } = this.landingAt(target);

@@ -6,14 +6,14 @@
   <meta name="theme-color" content="#16392f">
   <meta name="description" content="大学生思想文化素养 · 奶蛙修身记。跳上荷叶，为奶蛙的小组作业选择下一步。">
   <title>大学生思想文化素养的殿堂</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=achievement-flip-1">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
   <script src="charge-audio.js" defer></script>
-  <script src="game.js" defer></script>
+  <script src="game.js?v=achievement-flip-1" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=achievement-flip-1" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -108,10 +108,10 @@
         </div>
         <div class="aim-rail">
           <div id="aim-track" class="aim-track">
-            <div class="aim-ticks" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="aim-ticks" aria-hidden="true"><i></i><i></i></div>
             <div id="aim-thumb" class="aim-thumb" tabindex="0" role="slider" aria-label="跳跃方向" aria-orientation="horizontal" aria-valuemin="-80" aria-valuemax="80" aria-valuenow="0" aria-describedby="branch-options-text"></div>
           </div>
-          <div class="aim-markings" aria-hidden="true"><span>↖ 左</span><span>↑ 前</span><span>右 ↗</span></div>
+          <div class="aim-markings" aria-hidden="true"><span>↖ 左</span><span>右 ↗</span></div>
         </div>
         <p id="branch-options-text" class="visually-hidden"></p>
       </section>
@@ -312,6 +312,7 @@
             </header>
             <div class="unlock-portrait">
               <img id="unlock-art" alt="" decoding="async">
+              <div id="unlock-achievement-art" class="unlock-achievement-art" aria-hidden="true" hidden><span id="unlock-achievement-mark"></span></div>
             </div>
             <div class="unlock-card-copy">
               <h2 id="unlock-title" tabindex="-1"></h2>
