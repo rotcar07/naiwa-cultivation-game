@@ -6,6 +6,18 @@
   <meta name="theme-color" content="#16392f">
   <meta name="description" content="大学生思想文化素养 · 奶蛙修身记。跳上荷叶，为奶蛙的小组作业选择下一步。">
   <title>大学生思想文化素养的殿堂</title>
+  <script>
+    (() => {
+      const address = new URL(location.href);
+      if (address.searchParams.get('v') === 'achievement-flip-1') {
+        address.searchParams.delete('v');
+        history.replaceState(history.state, '', address);
+      }
+      if (isSecureContext && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./fresh-game.js', { updateViaCache: 'none' }).catch(() => {});
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="style.css?v=achievement-flip-1">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
