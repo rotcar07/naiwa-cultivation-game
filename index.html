@@ -162,14 +162,14 @@
         <form method="dialog"><button id="close-branch-map" class="button button-scene-outline">返回游戏</button></form>
       </header>
       <div class="branch-map-legend" aria-label="地图图例">
-        <span><i class="legend-current"></i>当前位置</span>
-        <span><i class="legend-unlocked"></i>已解锁路线</span>
-        <span><i class="legend-hidden"></i>尚未发现</span>
+        <span><i class="legend-current" aria-hidden="true"></i>当前位置</span>
+        <span><i class="legend-unlocked" aria-hidden="true"></i>已走过</span>
+        <span><i class="legend-seen" aria-hidden="true"></i>已看到 · 未解锁</span>
       </div>
       <div class="branch-map-viewport" tabindex="0" aria-label="可横向滚动的故事路线图">
         <svg id="branch-map-svg" role="img" aria-labelledby="branch-map-title branch-map-summary"></svg>
       </div>
-      <ul id="branch-map-routes" class="visually-hidden" aria-label="已解锁路线列表"></ul>
+      <ul id="branch-map-routes" class="visually-hidden" aria-label="已看到和已走过的路线"></ul>
     </div>
   </dialog>
 

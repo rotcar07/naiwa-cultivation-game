@@ -86,7 +86,6 @@
   const dialogs = [storyDialog, endingDialog, collection, achievementsDialog, eggDialog, endlessDialog, unlockDialog, branchMapDialog, rareEventDialog];
   const unlockEffects = new window.CollectibleFX(byId('unlock-particles'));
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const progress = readProgress();
   const shotPositions = new Map();
   const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 
@@ -131,7 +130,10 @@
     return edges;
   }));
   const mapNodeIds = new Set([...Object.keys(story.nodes), ...Object.keys(story.endings), ...(story.ddlDetour ? ['ddlDetour'] : [])]);
-  const validBranchKeys = new Set(branchEdges.map(({ key }) => key));
+  const branchByKey = new Map(branchEdges.map((edge) => [edge.key, edge]));
+  const incomingCounts = new Map();
+  for (const { target } of branchEdges) incomingCounts.set(target, (incomingCounts.get(target) || 0) + 1);
+  const progress = readProgress();
 
   function readProgress() {
     try {
@@ -140,6 +142,19 @@
       const achievements = new Set(Array.isArray(record?.achievements)
         ? record.achievements.filter((id) => Object.hasOwn(story.achievements, id)) : []);
       for (const id of endings) for (const earned of story.endings[id].achievements) achievements.add(earned);
+      const visitedNodes = new Set(Array.isArray(record?.visitedNodes)
+        ? record.visitedNodes.filter((id) => mapNodeIds.has(id)) : []);
+      const savedBranches = Array.isArray(record?.unlockedBranches)
+        ? record.unlockedBranches.filter((key) => branchByKey.has(key)) : [];
+      const hasSeenBranches = Array.isArray(record?.seenBranches);
+      const seenBranches = new Set(hasSeenBranches
+        ? record.seenBranches.filter((key) => branchByKey.has(key)) : savedBranches);
+      const unlockedBranches = new Set(hasSeenBranches ? savedBranches : savedBranches.filter((key) => {
+        const { target, chance } = branchByKey.get(key);
+        // Old saves marked offered choices as unlocked. Only recover routes with a confirmed arrival.
+        return chance !== null || (incomingCounts.get(target) === 1 && (visitedNodes.has(target) || endings.has(target)));
+      }));
+      for (const key of unlockedBranches) seenBranches.add(key);
       return {
         best: Number.isSafeInteger(record?.best) && record.best > 0 ? record.best : 0,
         endlessBest: Number.isSafeInteger(record?.endlessBest) && record.endlessBest > 0 ? record.endlessBest : 0,
@@ -147,13 +162,14 @@
           ? record.collectionScore : 0,
         endings,
         achievements,
-        visitedNodes: new Set(Array.isArray(record?.visitedNodes) ? record.visitedNodes.filter((id) => mapNodeIds.has(id)) : []),
-        unlockedBranches: new Set(Array.isArray(record?.unlockedBranches) ? record.unlockedBranches.filter((id) => validBranchKeys.has(id)) : []),
+        visitedNodes,
+        seenBranches,
+        unlockedBranches,
         laugh: record?.laugh === true,
         soundEnabled: record?.soundEnabled !== false,
       };
     } catch {
-      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), visitedNodes: new Set(), unlockedBranches: new Set(), laugh: false, soundEnabled: true };
+      return { best: 0, endlessBest: 0, collectionScore: 0, endings: new Set(), achievements: new Set(), visitedNodes: new Set(), seenBranches: new Set(), unlockedBranches: new Set(), laugh: false, soundEnabled: true };
     }
   }
 
@@ -164,6 +180,7 @@
         endings: [...progress.endings],
         achievements: [...progress.achievements],
         visitedNodes: [...progress.visitedNodes],
+        seenBranches: [...progress.seenBranches],
         unlockedBranches: [...progress.unlockedBranches],
       }));
     } catch {
@@ -173,7 +190,8 @@
 
   function unlockBranch(source, choice, target) {
     const key = branchKey(source, choice, target);
-    if (!validBranchKeys.has(key) || progress.unlockedBranches.has(key)) return false;
+    if (!branchByKey.has(key) || progress.unlockedBranches.has(key)) return false;
+    progress.seenBranches.add(key);
     progress.unlockedBranches.add(key);
     return true;
   }
@@ -197,11 +215,19 @@
   }
 
   function renderBranchMap() {
-    const unlocked = branchEdges.filter((edge) => progress.unlockedBranches.has(edge.key));
-    const visibleNodes = new Set([story.start, ...progress.visitedNodes, ...progress.endings]);
-    for (const edge of unlocked) {
+    const knownNodes = new Set([story.start, ...progress.visitedNodes, ...progress.endings]);
+    const nodeTitle = (id) => knownNodes.has(id)
+      ? story.nodes[id]?.title || story.endings[id]?.title || story.ddlDetour.title
+      : '？？？';
+    const visibleNodes = new Set(knownNodes);
+    const visibleEdges = branchEdges.filter(({ key }) => progress.seenBranches.has(key));
+    const edgesByPair = new Map();
+    for (const edge of visibleEdges) {
       visibleNodes.add(edge.source);
       visibleNodes.add(edge.target);
+      const pair = `${edge.source}|${edge.target}`;
+      if (!edgesByPair.has(pair)) edgesByPair.set(pair, []);
+      edgesByPair.get(pair).push(edge);
     }
 
     const ranks = new Map([[story.start, 0]]);
@@ -238,23 +264,27 @@
     branchMapSvg.style.width = `${width}px`;
     branchMapSvg.style.height = `${height}px`;
 
-    for (const edge of unlocked) {
+    for (const edge of visibleEdges) {
       const from = positions.get(edge.source);
       const to = positions.get(edge.target);
       if (!from || !to) continue;
+      const parallelEdges = edgesByPair.get(`${edge.source}|${edge.target}`);
+      const offset = (parallelEdges.indexOf(edge) - (parallelEdges.length - 1) / 2) * 16;
+      const unlocked = progress.unlockedBranches.has(edge.key);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       const x1 = from.x + nodeWidth;
-      const y1 = from.y + nodeHeight / 2;
+      const y1 = from.y + nodeHeight / 2 + offset;
       const x2 = to.x;
-      const y2 = to.y + nodeHeight / 2;
+      const y2 = to.y + nodeHeight / 2 + offset;
       const bend = Math.max(24, (x2 - x1) * .48);
       path.setAttribute('d', `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`);
       path.setAttribute('class', 'map-edge');
-      path.dataset.unlocked = '';
+      path.dataset[unlocked ? 'unlocked' : 'seen'] = '';
       if (edge.chance !== null) path.dataset.rare = '';
       branchMapSvg.append(path);
       const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       label.setAttribute('class', 'map-edge-label');
+      if (!unlocked) label.dataset.seen = '';
       label.setAttribute('x', String((x1 + x2) / 2));
       label.setAttribute('y', String((y1 + y2) / 2 - 5));
       const suffix = edge.chance !== null ? ` ${percentage.format(edge.chance)}` : '';
@@ -276,26 +306,24 @@
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', String(nodeWidth / 2));
       text.setAttribute('y', String(nodeHeight / 2));
-      const title = story.nodes[id]?.title || story.endings[id]?.title || (id === 'ddlDetour' ? story.ddlDetour.title : '？？？');
-      const known = progress.visitedNodes.has(id) || progress.endings.has(id) || id === story.start;
-      text.textContent = known ? `${Array.from(title).slice(0, 9).join('')}${Array.from(title).length > 9 ? '…' : ''}` : '？？？';
-      const nodeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      nodeTitle.textContent = known ? `${laneNames[mapLane(id)]} · ${title}` : '尚未发现的故事节点';
-      group.append(rect, text, nodeTitle);
+      const title = nodeTitle(id);
+      const letters = Array.from(title);
+      text.textContent = letters.length > 9 ? `${letters.slice(0, 9).join('')}…` : title;
+      const tooltip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      tooltip.textContent = knownNodes.has(id) ? `${laneNames[mapLane(id)]} · ${title}` : '尚未到达的故事节点';
+      group.append(rect, text, tooltip);
       branchMapSvg.append(group);
     }
 
-    const routeItems = unlocked.map((edge) => {
-      const source = story.nodes[edge.source]?.title || '故事开始';
-      const target = story.nodes[edge.target]?.title || story.endings[edge.target]?.title || story.ddlDetour.title;
-      return `${source}：${edge.label} → ${target}${edge.chance !== null ? `（${percentage.format(edge.chance)}）` : ''}`;
-    });
-    branchMapRoutes.replaceChildren(...routeItems.map((route) => {
+    branchMapRoutes.replaceChildren(...visibleEdges.map((edge) => {
       const item = document.createElement('li');
-      item.textContent = route;
+      const status = progress.unlockedBranches.has(edge.key) ? '已走过' : '已看到，未解锁';
+      const chance = edge.chance === null ? '' : `，触发概率 ${percentage.format(edge.chance)}`;
+      item.textContent = `${status}。${nodeTitle(edge.source)}：${edge.label} → ${nodeTitle(edge.target)}${chance}`;
       return item;
     }));
-    byId('branch-map-summary').textContent = `已到达 ${progress.visitedNodes.size} 个故事节点，解锁 ${unlocked.length} 条路线，完成 ${progress.endings.size} 个结局。`;
+    const unlockedCount = progress.unlockedBranches.size;
+    byId('branch-map-summary').textContent = `已到达 ${progress.visitedNodes.size} 个故事节点，走过 ${unlockedCount} 条路线，另有 ${visibleEdges.length - unlockedCount} 条已看到，完成 ${progress.endings.size} 个结局。`;
   }
 
   function openBranchMap() {
@@ -548,9 +576,10 @@
     const layout = available.length === 3 ? ['left', 'forward', 'right']
       : available.length === 2 ? ['left', 'right'] : ['forward'];
     choices = available.map((choice, index) => ({ ...choice, direction: layout[index] }));
-    let mapChanged = markVisitedNode(currentNode);
-    for (const choice of choices) mapChanged = unlockBranch(currentNode, choice.id, choice.to) || mapChanged;
-    if (mapChanged) saveProgress();
+    const nodeChanged = markVisitedNode(currentNode);
+    const previouslySeen = progress.seenBranches.size;
+    for (const choice of choices) progress.seenBranches.add(branchKey(currentNode, choice.id, choice.to));
+    if (nodeChanged || progress.seenBranches.size !== previouslySeen) saveProgress();
     selectedChoice = null;
     branchControls.replaceChildren();
     for (const choice of choices) {

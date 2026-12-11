@@ -260,14 +260,16 @@ body:has(.scene-dialog[open]:not(.story-dialog)) { overflow: hidden; }
 .branch-map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .branch-map-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #7e9787; }
 .branch-map-legend .legend-current { background: #f0d77e; box-shadow: 0 0 0 3px #f0d77e24; }
-.branch-map-legend .legend-unlocked { background: #9ee0a6; }
-.branch-map-legend .legend-hidden { background: #526761; }
+.branch-map-legend .legend-unlocked { width: 18px; height: 3px; border-radius: 2px; background: #9ee0a6; }
+.branch-map-legend .legend-seen { width: 18px; height: 0; border-top: 2px dashed #91ada3; border-radius: 0; background: transparent; }
 .branch-map-viewport { max-height: min(58svh, 560px); overflow: auto; overscroll-behavior: contain; border: 1px solid #e0edcf35; border-radius: 15px; background: #0f241f80; scrollbar-color: #7b9a78 #19352f; }
 #branch-map-svg { display: block; max-width: none; }
 .map-edge { fill: none; stroke: #71867d; stroke-width: 2; opacity: .28; }
+.map-edge[data-seen] { stroke: #91ada3; stroke-width: 2.2; stroke-dasharray: 6 5; opacity: .85; }
 .map-edge[data-unlocked] { stroke: #9ee0a6; stroke-width: 2.6; opacity: .95; }
 .map-edge[data-rare] { stroke: #e0c77b; stroke-dasharray: 5 4; }
 .map-edge-label { fill: #eaf0d8; font: 12px "PingFang SC", "Microsoft YaHei", sans-serif; paint-order: stroke; stroke: #142b25; stroke-width: 4px; stroke-linejoin: round; }
+.map-edge-label[data-seen] { fill: #c4d8cf; }
 .map-node rect { fill: #243b34; stroke: #778a7f; stroke-width: 1.2; }
 .map-node[data-visited] rect { fill: #2d5141; stroke: #a0d6a2; stroke-width: 2; }
 .map-node[data-current] rect { fill: #6b6339; stroke: #f0d77e; stroke-width: 2.5; }
@@ -441,7 +443,7 @@ button.catalog-card:is(:hover, :focus-visible) .catalog-portrait { transform: tr
   gap: clamp(12px, 2.6vw, 24px);
   align-items: start;
 }
-.achievement-items { grid-area: cards; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr)); gap: 9px; }
+.achievement-items { grid-area: cards; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); gap: 12px; }
 .achievement-card {
   position: relative;
   display: grid;
@@ -449,11 +451,11 @@ button.catalog-card:is(:hover, :focus-visible) .catalog-portrait { transform: tr
   align-content: center;
   align-items: center;
   justify-items: start;
-  gap: 4px 9px;
-  min-height: 78px;
-  padding: 10px 11px;
+  gap: 6px 13px;
+  min-height: 104px;
+  padding: 13px 15px;
   border: 1px solid #e6efca65;
-  border-radius: 11px;
+  border-radius: 15px;
   background: radial-gradient(ellipse at 95% 5%, var(--award-wash, #496649), var(--award-shadow, #2d443f) 83%);
   color: var(--award-light, #edf1bb);
   text-align: start;
@@ -465,17 +467,17 @@ button.achievement-card:is(:hover, :focus-visible, [aria-pressed="true"], [aria-
   grid-area: mark;
   display: grid;
   place-items: center;
-  width: 36px;
+  width: 47px;
   aspect-ratio: 1;
   border: 1px solid currentColor;
   border-radius: 50%;
   background: #0d1a2161;
   font-family: "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
-  font-size: 1.15rem;
+  font-size: 1.4rem;
   font-weight: 750;
   line-height: 1;
 }
-.achievement-title { grid-area: title; font-size: 1.02rem; font-weight: 750; line-height: 1.27; overflow-wrap: anywhere; }
+.achievement-title { grid-area: title; font-size: 1.08rem; font-weight: 750; line-height: 1.27; overflow-wrap: anywhere; }
 .achievement-status { grid-area: status; color: #fcf6e6; font-size: .875rem; line-height: 1.3; }
 .achievement-card[data-locked] .achievement-status { color: #cfdbda; }
 .achievement-detail {
@@ -590,11 +592,11 @@ button.achievement-card:is(:hover, :focus-visible, [aria-pressed="true"], [aria-
   .catalog-portrait { height: 109px; }
   .catalog-card[data-locked]::after { height: 83px; }
   .achievements-layout { grid-template: "detail" "cards" / minmax(0, 1fr); }
-  .achievement-items { grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr)); gap: 7px; }
+  .achievement-items { grid-template-columns: repeat(auto-fit, minmax(min(100%, 174px), 1fr)); gap: 9px; }
   .achievement-detail { top: 3px; max-height: min(35svh, 200px); overflow: auto; }
-  .achievement-card { min-height: 70px; padding: 8px 7px; column-gap: 6px; }
-  .achievement-mark { width: 29px; font-size: 1rem; }
-  .achievement-title { font-size: .95rem; }
+  .achievement-card { min-height: 90px; padding: 10px 12px; column-gap: 9px; }
+  .achievement-mark { width: 39px; font-size: 1.17rem; }
+  .achievement-title { font-size: 1rem; }
   .egg-content { gap: 15px; }
   .branch-map-dialog { padding: 13px; }
   .branch-map-header { align-items: center; gap: 10px; }
