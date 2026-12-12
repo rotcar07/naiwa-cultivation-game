@@ -57,6 +57,10 @@
   const canvas = byId('game-canvas');
   const jump = byId('jump');
   const soundSwitch = byId('sound-switch');
+  const palettePicker = byId('palette-picker');
+  const paletteToggle = palettePicker.querySelector('summary');
+  const paletteButtons = palettePicker.querySelectorAll('[data-swatch]');
+  const paletteKey = 'culture-hall-palette';
   const chargeAudio = new window.ChargeAudio();
   const announcement = byId('game-announcement');
   const aimTrack = byId('aim-track');
@@ -689,6 +693,14 @@
     const layout = available.length === 3 ? ['left', 'forward', 'right']
       : available.length === 2 ? ['left', 'right'] : ['forward'];
     choices = available.map((choice, index) => ({ ...choice, direction: layout[index] }));
+    // Reserve room for every possible readout before measuring the canvas.
+    // A long choice wrapping while the slider moves must not resize the pond.
+    const messages = ['点击滑轨或拖动滑钮', ...choices.map(choice => '已对准：' + choice.label)];
+    document.querySelector('.aim-reserve').replaceChildren(...messages.map(message => {
+      const span = document.createElement('span');
+      span.textContent = message;
+      return span;
+    }));
     const nodeChanged = markVisitedNode(currentNode);
     const previouslySeen = progress.seenBranches.size;
     for (const choice of choices) progress.seenBranches.add(branchKey(currentNode, choice.id, choice.to));
@@ -1235,6 +1247,9 @@
     header.hidden = gameOpen;
     home.hidden = gameOpen;
     gamePage.hidden = !gameOpen;
+    palettePicker.open = false;
+    const nav = document.querySelector(gameOpen ? '.game-nav' : '.header-content');
+    if (palettePicker.parentElement !== nav) nav.append(palettePicker);
 
     if (wasOpen !== gameOpen || lastMode !== mode) {
       clearTimeout(cutTimer);
@@ -1259,6 +1274,7 @@
       gamePage.querySelector('.game-lesson').textContent = endless ? '奶蛙跳一跳' : courseName;
       if (!game) {
         game = new window.FrogJump(canvas, {
+          palette: document.documentElement.dataset.palette,
           onScore: updateScore,
           onState: (state) => {
             retrying = state === 'retrying';
@@ -1352,6 +1368,8 @@
     const context = lens.getContext('2d');
     const { width, height } = lens;
     const pixels = context.createImageData(width, height);
+    const tint = getComputedStyle(aimTrack).getPropertyValue('--rail-light').trim() || '#b3ffda';
+    const [red, green, blue] = tint.match(/[a-f\d]{2}/gi).map(hex => parseInt(hex, 16));
     const radius = height / 2;
     const straight = width / 2 - radius;
     const trackRadius = radius * 4 / 17;
@@ -1369,16 +1387,68 @@
         const band = Math.max(0, Math.min(1, (trackRadius + 1.5 - sampleY) / 3));
         const rim = normal ** 12;
         const index = 4 * (row * width + column);
-        pixels.data[index] = (x < 0 ? 150 : 215) + 90 * rim;
-        pixels.data[index + 1] = 255;
-        pixels.data[index + 2] = (x < 0 ? 220 : 249) + 30 * rim;
+        pixels.data[index] = (x < 0 ? red : 215) + 90 * rim;
+        pixels.data[index + 1] = (x < 0 ? green : 255) + 40 * rim;
+        pixels.data[index + 2] = (x < 0 ? blue : 249) + 30 * rim;
         pixels.data[index + 3] = 255 * (band * (x < 0 ? .72 : .24) + rim * .58);
       }
     }
     context.putImageData(pixels, 0, 0);
   }
 
-  paintRailLens();
+  function paintSwatch(element, name) {
+    const { water, label, leaf } = window.FrogJump.palettes[name];
+    element.style.setProperty('--sky', water[0]);
+    element.style.setProperty('--wave', water[2]);
+    element.style.setProperty('--hill', label);
+    element.style.setProperty('--lily', leaf[1]);
+  }
+
+  function choosePalette(name, save = false) {
+    if (!Object.hasOwn(window.FrogJump.palettes, name)) name = 'lotus';
+    const root = document.documentElement;
+    if (name === root.dataset.palette) return;
+    root.dataset.palette = name;
+    for (const btn of paletteButtons) {
+      const selected = btn.dataset.swatch === name;
+      btn.setAttribute('aria-pressed', String(selected));
+      if (selected) paletteToggle.setAttribute('aria-label', '游戏配色，当前为' + btn.textContent.trim());
+    }
+    paintSwatch(paletteToggle, name);
+    paintRailLens();
+    game?.setPalette(name);
+    if (save) {
+      try { localStorage.setItem(paletteKey, name); } catch { /* Session only. */ }
+      if (!reducedMotion.matches) {
+        const art = gameOpen ? canvas : home.querySelector('.hero-art');
+        art.animate([{ opacity: .7 }, { opacity: 1 }], { duration: 340, easing: 'ease-out' });
+      }
+    }
+  }
+
+  for (const btn of paletteButtons) {
+    paintSwatch(btn, btn.dataset.swatch);
+    btn.addEventListener('click', () => {
+      choosePalette(btn.dataset.swatch, true);
+      palettePicker.open = false;
+      paletteToggle.focus({ preventScroll: true });
+    });
+  }
+  let savedPalette;
+  try { savedPalette = localStorage.getItem(paletteKey); } catch { /* Storage disabled. */ }
+  choosePalette(savedPalette);
+  document.addEventListener('pointerdown', event => {
+    if (palettePicker.open && !palettePicker.contains(event.target)) palettePicker.open = false;
+  });
+  document.addEventListener('focusin', event => {
+    if (palettePicker.open && !palettePicker.contains(event.target)) palettePicker.open = false;
+  });
+  palettePicker.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !palettePicker.open) return;
+    event.preventDefault();
+    palettePicker.open = false;
+    paletteToggle.focus({ preventScroll: true });
+  });
 
   function moveHighlight(event) {
     if (reducedMotion.matches) return;
@@ -1464,7 +1534,7 @@
 
   window.addEventListener('keydown', (event) => {
     const enterOnJump = event.code === 'Enter' && event.target === jump;
-    const spaceInGame = event.code === 'Space' && !event.target.closest?.('a, button:not(#jump), input, textarea');
+    const spaceInGame = event.code === 'Space' && !event.target.closest?.('a, summary, button:not(#jump), input, textarea');
     if (!gameOpen || modalOpen() || !(enterOnJump || spaceInGame)) return;
     event.preventDefault();
     if (!event.repeat) startInput(event.code);

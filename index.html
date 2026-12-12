@@ -18,14 +18,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=pond-glass-3">
+  <link rel="stylesheet" href="style.css?v=pond-colors-4">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
   <script src="charge-audio.js" defer></script>
-  <script src="game.js?v=pond-glass-3" defer></script>
+  <script src="game.js?v=pond-colors-4" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js?v=pond-glass-3" defer></script>
+  <script src="app.js?v=pond-colors-4" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -34,6 +34,17 @@
         <span class="wordmark-icon" aria-hidden="true"><i></i><i></i></span>
         <span>大学生思想文化素养</span>
       </a>
+      <details class="palette-picker" id="palette-picker">
+        <summary class="button" aria-label="游戏配色" title="游戏配色">
+          <i class="pond-swatch" aria-hidden="true"></i><span>配色</span>
+        </summary>
+        <div class="palette-options" role="group" aria-label="选择荷塘配色">
+          <button type="button" data-swatch="lotus"><i class="pond-swatch" aria-hidden="true"></i>青荷</button>
+          <button type="button" data-swatch="ocean"><i class="pond-swatch" aria-hidden="true"></i>晴海</button>
+          <button type="button" data-swatch="sunset"><i class="pond-swatch" aria-hidden="true"></i>落霞</button>
+          <button type="button" data-swatch="night"><i class="pond-swatch" aria-hidden="true"></i>星夜</button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -82,10 +93,16 @@
 
   <main id="game-view" class="game-page page-width" hidden aria-labelledby="game-title">
     <div class="game-nav">
-      <a class="back-link" href="#home">返回首页</a>
+      <a class="back-link" href="#home" aria-label="返回首页"><span>返回<span>首页</span></span></a>
       <div class="game-nav-actions">
         <button id="sound-switch" class="sound-switch" type="button" role="switch" aria-label="蓄力音效" aria-checked="true">
-          <span>音效</span><span class="sound-switch-track" aria-hidden="true"></span>
+          <span>音效</span>
+          <svg class="sound-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/>
+            <path class="sound-on" d="M16 8q4 4 0 8m3-11q7 7 0 14"/>
+            <path class="sound-off" d="m16 10 5 5m0-5-5 5"/>
+          </svg>
+          <span class="sound-switch-track" aria-hidden="true"></span>
         </button>
         <button id="open-branch-map" class="collection-link branch-map-link" type="button" aria-haspopup="dialog" aria-controls="branch-map-dialog">分支地图</button>
         <button id="open-collection" class="collection-link" type="button">奶蛙图鉴</button>
@@ -118,6 +135,7 @@
           <div class="aim-readout">
             <span class="aim-label" aria-hidden="true">方向</span>
             <p id="aim-status" class="aim-status" role="status" aria-atomic="true">调整角度，瞄准荷叶</p>
+            <span class="aim-reserve" aria-hidden="true"></span>
           </div>
           <div class="aim-rail">
             <span aria-hidden="true">↖ 左</span>

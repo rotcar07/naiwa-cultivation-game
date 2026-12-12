@@ -11,6 +11,28 @@
   const RADIUS_Y = 22;
   const CENTER_RADIUS = 0.43;
   const TAU = Math.PI * 2;
+  const palettes = {
+    lotus: {
+      water: ['#e0f0cf', '#a8d1b0', '#78b3a5'], sun: '#fff9d2',
+      leaf: ['#b4d88c', '#80b978', '#589b6b'], edge: ['#397a5a', '#60986b', '#286f5b'],
+      distant: '#539667', label: '#28523f', outline: '#cadea9',
+    },
+    ocean: {
+      water: ['#cef9ff', '#89d7eb', '#4997c8'], sun: '#f4fffa',
+      leaf: ['#bcf9cb', '#54d7b3', '#24a498'], edge: ['#147685', '#3d9897', '#156374'],
+      distant: '#207999', label: '#154e70', outline: '#b5f8ff',
+    },
+    sunset: {
+      water: ['#ffd99d', '#f9aca0', '#ba729e'], sun: '#fff5ba',
+      leaf: ['#ffe8a1', '#f4a366', '#d46463'], edge: ['#993f54', '#c7655b', '#873c5f'],
+      distant: '#a14770', label: '#722e4c', outline: '#ffe1be',
+    },
+    night: {
+      water: ['#514e93', '#282f65', '#0c1d40'], sun: '#9cb9ff',
+      leaf: ['#adf6ff', '#7487ee', '#5553b8'], edge: ['#35378a', '#5960cf', '#222a68'],
+      distant: '#7d77ec', label: '#201d50', outline: '#b3c6ff',
+    },
+  };
   const PAD_SIZE_BANDS = [
     [0.91, 1], [0.83, 0.90], [0.75, 0.82],
     [0.68, 0.74], [0.61, 0.67], [0.54, 0.60],
@@ -233,9 +255,12 @@
   }
 
   class FrogJump {
+    static palettes = palettes;
+
     constructor(canvas, options = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
+      this.palette = palettes[options.palette] ?? palettes.lotus;
       this.onScore = options.onScore ?? (() => {});
       this.onState = options.onState ?? (() => {});
       this.onCharge = options.onCharge ?? (() => {});
@@ -301,6 +326,12 @@
       this.draw();
     }
 
+    setPalette(name) {
+      if (!Object.hasOwn(palettes, name)) return;
+      this.palette = palettes[name];
+      if (this.active) this.draw();
+    }
+
     setEndless(enabled) {
       this.endless = Boolean(enabled);
       this.draw();
@@ -340,7 +371,9 @@
         this.feedback = null;
         this.ripples = [];
       }
-      this.frameCamera(0);
+      // Frame the entire choice before the story fades out. Keep this view
+      // still while aiming, charging and retrying the same set of leaves.
+      this.frameCamera(this.endless ? 0 : 1);
       this.draw();
       return true;
     }
@@ -523,7 +556,7 @@
       this.ratio = ratio;
       this.canvas.width = Math.round(width * ratio);
       this.canvas.height = Math.round(height * ratio);
-      this.frameCamera(0);
+      this.frameCamera(this.endless || !this.branches.length ? 0 : 1);
       this.draw();
     }
 
@@ -573,7 +606,7 @@
         if (time === 1) this.finishFlight(flight);
       }
 
-      this.frameCamera(1 - Math.exp(-elapsed / 155));
+      if (this.endless || !this.branches.length) this.frameCamera(1 - Math.exp(-elapsed / 155));
     }
 
     sceneScale() {
@@ -666,19 +699,19 @@
     }
 
     drawPond() {
-      const { ctx, width, height } = this;
+      const { ctx, width, height, palette } = this;
       const time = this.sceneTime / 1000;
       const pond = ctx.createLinearGradient(0, 0, width * 0.94, height);
-      pond.addColorStop(0, '#e0f0cf');
-      pond.addColorStop(0.45, '#a8d1b0');
-      pond.addColorStop(1, '#78b3a5');
+      pond.addColorStop(0, palette.water[0]);
+      pond.addColorStop(0.45, palette.water[1]);
+      pond.addColorStop(1, palette.water[2]);
       ctx.fillStyle = pond;
       ctx.fillRect(0, 0, width, height);
 
       const sunlight = ctx.createRadialGradient(width * 0.24, height * 0.03, 0, width * 0.24, height * 0.03, Math.max(width * 0.58, height));
-      sunlight.addColorStop(0, 'rgba(255, 249, 210, .82)');
-      sunlight.addColorStop(0.62, 'rgba(247, 250, 216, .13)');
-      sunlight.addColorStop(1, 'rgba(247, 250, 216, 0)');
+      sunlight.addColorStop(0, palette.sun + 'd1');
+      sunlight.addColorStop(0.62, palette.sun + '21');
+      sunlight.addColorStop(1, palette.sun + '00');
       ctx.fillStyle = sunlight;
       ctx.fillRect(0, 0, width, height);
 
@@ -689,6 +722,11 @@
         const wave = (Math.sin(time * 0.95 + mark.phase) + 1) / 2;
         const alpha = 0.095 + wave * 0.18 * mark.glow;
         if (mark.glow > 0.77) {
+          if (palette === palettes.night) {
+            const glint = 1 + 3 * wave;
+            ellipse(ctx, x, y, 2 * glint, 2 * glint, '#a3dfff19');
+            ellipse(ctx, x, y, 0.8, glint, '#e2fdffb0');
+          }
           ellipse(ctx, x, y, 1.8 + mark.size * 0.045, 1, `rgba(255, 255, 230, ${alpha * 1.9})`);
           continue;
         }
@@ -706,8 +744,8 @@
         const left = width * x + Math.sin(time * 0.38 + index) * 2;
         const top = height * y + Math.sin(time * 0.66 + index) * 2;
         ellipse(ctx, left, top + 3, 42 * leafSize, 20 * leafSize, null, 'rgba(235, 252, 222, .34)');
-        ellipse(ctx, left + 1, top + 3, 30 * leafSize, 14 * leafSize, 'rgba(52, 116, 97, .13)');
-        paintLeaf(ctx, left, top, 35 * leafSize, 17 * leafSize, angle, 'rgba(83, 150, 103, .43)', 'rgba(208, 241, 183, .48)');
+        ellipse(ctx, left + 1, top + 3, 30 * leafSize, 14 * leafSize, palette.label + '21');
+        paintLeaf(ctx, left, top, 35 * leafSize, 17 * leafSize, angle, palette.distant + '6e', palette.outline + '7a');
         if (index % 4 === 0 || index === 8) {
           drawBlossom(ctx, left - 8 * leafSize, top, leafSize * 0.78);
         }
@@ -715,7 +753,7 @@
     }
 
     drawPad(pad) {
-      const { ctx } = this;
+      const { ctx, palette } = this;
       const current = pad === this.currentPad;
       const selected = pad === this.selectedBranch;
       const bend = current ? this.landing / 68 : 0;
@@ -724,21 +762,22 @@
       ctx.save();
       ctx.translate(pad.x, pad.y + bend);
       ctx.scale(pad.rx / RADIUS_X, pad.ry / RADIUS_Y);
-      ellipse(ctx, 0, 17, RADIUS_X + 15, RADIUS_Y + 3, 'rgba(47, 104, 83, .11)');
+      ellipse(ctx, 0, 17, RADIUS_X + 15, RADIUS_Y + 3, palette.label + '20');
       ellipse(ctx, 0, 17, RADIUS_X + 20, RADIUS_Y + 5, null, 'rgba(241, 253, 224, .26)', 1);
       leafOutline(ctx, 0, 8, RADIUS_X, RADIUS_Y, angle);
       const edge = ctx.createLinearGradient(-RADIUS_X, 0, RADIUS_X, 24);
-      edge.addColorStop(0, '#397a5a');
-      edge.addColorStop(0.5, '#60986b');
-      edge.addColorStop(1, '#286f5b');
+      edge.addColorStop(0, palette.edge[0]);
+      edge.addColorStop(0.5, palette.edge[1]);
+      edge.addColorStop(1, palette.edge[2]);
       ctx.fillStyle = edge;
       ctx.fill();
 
       const surface = ctx.createLinearGradient(-31, -20, 21, 25);
-      surface.addColorStop(0, selected ? '#e1e99e' : '#b4d88c');
-      surface.addColorStop(0.58, selected ? '#97bf6b' : '#80b978');
-      surface.addColorStop(1, '#589b6b');
-      paintLeaf(ctx, 0, 0, RADIUS_X, RADIUS_Y, angle, surface, selected ? '#ffefaa' : pad.ornament.style.rim);
+      surface.addColorStop(0, selected ? '#fff7a7' : palette.leaf[0]);
+      surface.addColorStop(0.58, selected ? '#eac55f' : palette.leaf[1]);
+      surface.addColorStop(1, selected ? '#bf8737' : palette.leaf[2]);
+      const rim = palette === palettes.lotus ? pad.ornament.style.rim : palette.outline;
+      paintLeaf(ctx, 0, 0, RADIUS_X, RADIUS_Y, angle, surface, selected ? '#fff8d0' : rim);
 
       ellipse(ctx, -21, -10, 2.1, 1.1, 'rgba(255,255,215,.65)');
       ellipse(ctx, -16, -13, 1.15, 0.75, 'rgba(255,255,215,.48)');
@@ -810,12 +849,10 @@
       ellipse(ctx, target.x, target.y, 2.1 * guideScale, 1.25 * guideScale, marker);
     }
 
-    drawBranchLabels(scale, opacity) {
-      const { ctx, width, height, ratio, camera } = this;
+    layoutBranchLabels(scale, lineHeight) {
+      const { ctx, width, height, camera } = this;
       const margin = 8;
       const gap = 11;
-      const fontSize = width < 500 ? 14 : 15;
-      const lineHeight = fontSize + 4;
       const maxWidth = Math.max(24, Math.min(220, width * (width < 500 ? 0.42 : 0.28)));
       const project = (pad) => ({
         x: width / 2 + (pad.x - camera.x) * scale,
@@ -833,28 +870,16 @@
         width: 75 * scale, height: (68 + this.currentPad.ry) * scale,
       });
 
-      ctx.save();
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-      ctx.globalAlpha = opacity;
-      ctx.font = `700 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
-      if (this.labelCache?.branches !== this.branches || this.labelCache.width !== width) {
-        this.labelCache = {
-          branches: this.branches, width,
-          labels: this.branches.map((branch) => {
-            const rows = wrapOptionText(ctx, branch.label, maxWidth - 18);
-            const widest = Math.max(0, ...rows.map((row) => ctx.measureText(row).width));
-            return { rows, w: Math.max(34, Math.ceil(widest) + 18), h: rows.length * lineHeight + 12 };
-          }),
-        };
-      }
       const calls = [];
       for (const [index, branch] of this.branches.entries()) {
-        const { rows, w, h } = this.labelCache.labels[index];
+        const rows = wrapOptionText(ctx, branch.label, maxWidth - 18);
         if (!rows.length) continue;
+        const w = Math.max(34, Math.ceil(Math.max(...rows.map(row => ctx.measureText(row).width))) + 18);
+        const h = rows.length * lineHeight + 12;
         const pad = pads[index];
         const left = pad.x - pad.rx - gap - w;
         const right = pad.x + pad.rx + gap;
-        const above = pad.y - pad.ry - gap - h;
+        const above = pad.y - Math.max(pad.ry + gap, pad.ry * 1.5 + 4) - h;
         const below = pad.y + pad.ry + gap;
         const options = [
           [pad.x < width / 2 ? left : right, pad.y - h / 2],
@@ -862,32 +887,55 @@
           [pad.x < width / 2 ? right : left, pad.y - h / 2],
           [pad.x - w, above], [pad.x, above], [pad.x - w, below], [pad.x, below],
           [pad.x - w / 2, above - 32], [pad.x - w / 2, below + 32],
+          [pad.x - w / 2, margin], [pad.x - w / 2, height - margin - h],
         ];
+        for (const { rect } of calls) {
+          options.push([rect.x - w - gap, above], [rect.x + rect.width + gap, above],
+            [pad.x - w / 2, rect.y - h - gap], [pad.x - w / 2, rect.y + rect.height + gap]);
+        }
         let rect;
         let bestCost = Infinity;
         for (const [px, py] of options) {
-          const x = clamp(px, margin, Math.max(margin, width - w - margin));
-          const y = clamp(py, margin, Math.max(margin, height - h - margin));
+          const x = Math.round(clamp(px, margin, Math.max(margin, width - w - margin)));
+          const y = Math.round(clamp(py, margin, Math.max(margin, height - h - margin)));
           const candidate = { x, y, width: w, height: h };
           const distance = Math.hypot(x + w / 2 - pad.x, y + h / 2 - pad.y);
           const collisions = obstacles.reduce((total, obstacle) => total + overlapArea(candidate, obstacle), 0);
-          const cost = collisions * 8 + distance;
+          const cost = collisions * 8 + distance + (y > pad.y ? 9 : 0);
           if (cost >= bestCost) continue;
           bestCost = cost;
           rect = candidate;
         }
         obstacles.push(rect);
-        calls.push({ pad, rect, rows, selected: branch === this.selectedBranch });
+        calls.push({ pad, rect, rows, branch });
       }
+      return calls;
+    }
 
-      for (const { pad, rect, selected } of calls) {
+    drawBranchLabels(scale, opacity) {
+      const { ctx, width, height, ratio, branches } = this;
+      const fontSize = width < 500 ? 14 : 15;
+      const lineHeight = fontSize + 4;
+      ctx.save();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.globalAlpha = opacity;
+      ctx.font = `700 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
+      // Cache positions as well as text. Tied candidates must never swap
+      // sides between frames, even if the aim or highlight changes.
+      const cache = this.labelCache;
+      if (cache?.branches !== branches || cache.width !== width || cache.height !== height || cache.ratio !== ratio) {
+        this.labelCache = { branches, width, height, ratio, calls: this.layoutBranchLabels(scale, lineHeight) };
+      }
+      const { calls } = this.labelCache;
+      for (const { pad, rect, branch } of calls) {
+        const selected = branch === this.selectedBranch;
         const x = clamp(pad.x, rect.x + 5, rect.x + rect.width - 5);
         const y = clamp(pad.y, rect.y + 4, rect.y + rect.height - 4);
         const offsetX = x - pad.x;
         const offsetY = y - pad.y;
         const radius = Math.hypot(offsetX / pad.rx, offsetY / pad.ry);
         if (radius <= 1) continue;
-        ctx.strokeStyle = selected ? '#fff2b1' : 'rgba(39, 84, 63, .72)';
+        ctx.strokeStyle = selected ? '#fff2b1' : this.palette.label + 'b8';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(pad.x + offsetX / radius, pad.y + offsetY / radius);
@@ -896,12 +944,13 @@
       }
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      for (const { rect, rows, selected } of calls) {
+      for (const { rect, rows, branch } of calls) {
+        const selected = branch === this.selectedBranch;
         ctx.beginPath();
         ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 9);
-        ctx.fillStyle = selected ? '#fff0b9' : '#28523f';
+        ctx.fillStyle = selected ? '#fff0b9' : this.palette.label;
         ctx.fill();
-        ctx.strokeStyle = selected ? '#a27736' : '#cadea9';
+        ctx.strokeStyle = selected ? '#a27736' : this.palette.outline;
         ctx.lineWidth = 1;
         ctx.stroke();
         ctx.fillStyle = selected ? '#283e2d' : '#fffbed';
