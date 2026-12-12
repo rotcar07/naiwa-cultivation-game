@@ -61,7 +61,9 @@
   const announcement = byId('game-announcement');
   const aimTrack = byId('aim-track');
   const aimThumb = byId('aim-thumb');
+  const aimLens = aimThumb.querySelector('.aim-lens');
   const aimStatus = byId('aim-status');
+  const chargeFill = byId('charge-fill');
   const branchOptionsText = byId('branch-options-text');
   const storyDialog = byId('story-dialog');
   const endingDialog = byId('ending-dialog');
@@ -431,7 +433,15 @@
       progress[record] = score;
       saveProgress();
     }
-    byId('score').textContent = score;
+    const counter = byId('score');
+    counter.textContent = score;
+    if (score > 0 && !reducedMotion.matches) {
+      counter.animate([
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.17)', offset: .34 },
+        { transform: 'scale(1)' },
+      ], { duration: 330, easing: 'ease-out' });
+    }
     byId('best').textContent = progress[record];
   }
 
@@ -507,8 +517,14 @@
     return 'chat';
   }
 
-  function filmSource(shot) {
-    return window.StoryArtwork?.[shot] || `assets/scenes/${shot}.webp`;
+  function prepareFrame(shot) {
+    const frame = new Image();
+    frame.className = 'film-image';
+    frame.alt = '';
+    frame.decoding = 'async';
+    frame.dataset.shot = shot;
+    frame.src = window.StoryArtwork?.[shot] || `assets/scenes/${shot}.webp`;
+    return frame;
   }
 
   function changeFilmShot(current) {
@@ -521,26 +537,22 @@
     shotPositions.set(mood, position + 1);
     lastShot = shot;
 
-    const visible = current.frames.find((frame) => frame.hasAttribute('data-visible'));
-    const incoming = current.frames.find((frame) => frame !== visible);
+    // Reuse the actual prefetched image, even when the network response forbids caching.
+    const incoming = current.nextFrame?.dataset.shot === shot ? current.nextFrame : prepareFrame(shot);
     const beat = current.index;
-    incoming.src = filmSource(shot);
-    incoming.dataset.shot = shot;
+    current.nextFrame = beat < current.lines.length ? prepareFrame(pool[(position + 1) % pool.length]) : null;
     function showFrame() {
       if (narration !== current || !current.dialog.open || current.index !== beat || !incoming.naturalWidth) return;
-      if (visible) {
-        visible.style.zIndex = '0';
-        visible.removeAttribute('data-visible');
-      }
-      incoming.style.zIndex = '1';
-      incoming.dataset.visible = '';
+      // Keep the outgoing shot opaque under the dissolve to avoid a dark flash.
+      const stage = current.stage;
+      if (stage.childElementCount === 2) stage.firstElementChild.remove();
+      if (stage.lastElementChild) stage.lastElementChild.dataset.visible = 'back';
+      incoming.dataset.visible = 'front';
+      incoming.dataset.pan = beat % 2 ? 'left' : 'right';
+      stage.append(incoming);
       current.dialog.dataset.shot = shot;
     }
-    if (incoming.complete) showFrame();
-    else incoming.decode().then(showFrame, () => {});
-
-    const warm = new Image();
-    warm.src = filmSource(pool[(position + 1) % pool.length]);
+    incoming.decode().then(showFrame, showFrame);
   }
 
   function stopNarration(dialog) {
@@ -607,9 +619,9 @@
     stopNarration();
     const content = byId(`${prefix}-text`);
     const skip = byId(`${prefix}-skip`);
-    const frames = Array.from(dialog.querySelectorAll('.film-image'));
+    const stage = dialog.querySelector('.film-stage');
     content.replaceChildren();
-    for (const frame of frames) frame.removeAttribute('data-visible');
+    stage.replaceChildren();
     dialog.dataset.scene = prefix === 'egg' ? 'egg' : sceneMood();
     dialog.dataset.beat = '0';
     delete dialog.dataset.shot;
@@ -617,7 +629,7 @@
     skip.hidden = !lines.length;
     dialog.classList.add('is-narrating');
     if (!dialog.open) showModal(dialog);
-    narration = { dialog, content, skip, frames, lines, index: 0, done };
+    narration = { dialog, content, skip, stage, lines, index: 0, done };
     if (lines.length) revealBeat();
     else {
       stopNarration();
@@ -637,16 +649,19 @@
     const status = selectedChoice ? `已对准：${selectedChoice.label}`
       : aimAngle === null ? '点击滑轨或拖动滑钮' : '方向未对准';
     if (aimStatus.textContent !== status) aimStatus.textContent = status;
+    aimStatus.parentElement.toggleAttribute('data-aligned', Boolean(selectedChoice));
     const angleText = aimAngle === 0 ? '正前方' : `向${aimAngle < 0 ? '左' : '右'} ${Math.abs(aimAngle)} 度`;
     aimThumb.setAttribute('aria-valuetext', aimAngle === null ? status : `${angleText}，${status}`);
   }
 
   function showAimPosition(angle) {
     aimTrack.style.setProperty('--aim-position', `${50 + angle * 50 / aimLimit}%`);
+    aimLens.style.setProperty('--glint-x', `${42 - angle * 28 / aimLimit}%`);
     aimThumb.setAttribute('aria-valuenow', String(angle));
   }
 
   function resetAim() {
+    delete aimTrack.dataset.seek;
     aimAngle = null;
     selectedChoice = null;
     showAimPosition(0);
@@ -1146,7 +1161,8 @@
   }
 
   function updateCharge(percent) {
-    byId('charge-fill').style.transform = `scaleX(${percent / 100})`;
+    chargeFill.style.transform = `scaleX(${percent / 100})`;
+    jump.style.setProperty('--charge-shine', `${percent * 2.4 - 120}%`);
     if (activeInput !== null && progress.soundEnabled) chargeAudio.setCharge(percent);
   }
 
@@ -1187,11 +1203,12 @@
     intro.hidden = true;
     header.inert = false;
     home.inert = false;
-    home.classList.add('home-reveal');
   }
 
   function startWelcome() {
-    if (location.hash || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (location.hash || reducedMotion.matches) return;
+    home.style.setProperty('--reveal-delay', '1.67s');
+    home.classList.add('home-reveal');
     intro.hidden = false;
     header.inert = true;
     home.inert = true;
@@ -1209,7 +1226,13 @@
     const lastMode = mode;
     gameOpen = destination === gameHash || destination === endlessHash;
     mode = destination === endlessHash ? 'endless' : 'story';
-    if (gameOpen) home.classList.remove('home-reveal');
+    if (gameOpen) {
+      home.classList.remove('home-reveal');
+      home.style.removeProperty('--reveal-delay');
+    } else if (wasOpen) {
+      home.classList.add('home-reveal');
+    }
+    header.hidden = gameOpen;
     home.hidden = gameOpen;
     gamePage.hidden = !gameOpen;
 
@@ -1296,6 +1319,7 @@
 
   function endAimDrag(id) {
     if (aimDrag?.id !== id) return;
+    settleLens();
     aimDrag = null;
     delete aimThumb.dataset.dragging;
     if (aimTrack.hasPointerCapture(id)) aimTrack.releasePointerCapture(id);
@@ -1305,23 +1329,102 @@
     return aimDrag.angle + (clientX - aimDrag.startX) * aimDrag.degreesPerPixel;
   }
 
+  function settleLens() {
+    clearTimeout(aimDrag?.settleTimer);
+    aimLens.style.removeProperty('--stretch');
+  }
+
+  function stretchLens(event) {
+    if (reducedMotion.matches) return;
+    const elapsed = Math.max(1, event.timeStamp - aimDrag.time);
+    const speed = Math.abs(event.clientX - aimDrag.x) / elapsed;
+    aimDrag.x = event.clientX;
+    aimDrag.time = event.timeStamp;
+    aimLens.style.setProperty('--stretch', Math.min(.17, speed * .095));
+    clearTimeout(aimDrag.settleTimer);
+    aimDrag.settleTimer = setTimeout(settleLens, 70);
+  }
+
+  function paintRailLens() {
+    // The rail always meets its thumb at the same point. Refract it once at
+    // double resolution, then move the small glass layer with the pointer.
+    const lens = aimLens.querySelector('canvas');
+    const context = lens.getContext('2d');
+    const { width, height } = lens;
+    const pixels = context.createImageData(width, height);
+    const radius = height / 2;
+    const straight = width / 2 - radius;
+    const trackRadius = radius * 4 / 17;
+    for (let row = 0; row < height; row++) {
+      const y = row + .5 - radius;
+      for (let column = 0; column < width; column++) {
+        const x = column + .5 - width / 2;
+        const dx = Math.max(0, Math.abs(x) - straight);
+        const distance = Math.hypot(dx, y);
+        if (distance >= radius) continue;
+        const normal = distance / radius;
+        const bend = Math.asin(normal) - Math.asin(normal / 1.5);
+        const offset = Math.tan(bend) * radius * (.26 + .42 * (1 - normal));
+        const sampleY = Math.abs(y) * (1 - offset / distance);
+        const band = Math.max(0, Math.min(1, (trackRadius + 1.5 - sampleY) / 3));
+        const rim = normal ** 12;
+        const index = 4 * (row * width + column);
+        pixels.data[index] = (x < 0 ? 150 : 215) + 90 * rim;
+        pixels.data[index + 1] = 255;
+        pixels.data[index + 2] = (x < 0 ? 220 : 249) + 30 * rim;
+        pixels.data[index + 3] = 255 * (band * (x < 0 ? .72 : .24) + rim * .58);
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+  }
+
+  paintRailLens();
+
+  function moveHighlight(event) {
+    if (reducedMotion.matches) return;
+    const button = event.target.closest('.button, .game-nav-actions button');
+    if (!button || button.disabled) return;
+    const rect = button.getBoundingClientRect();
+    button.style.setProperty('--glint-x', `${100 * (event.clientX - rect.left) / rect.width}%`);
+    button.style.setProperty('--glint-y', `${100 * (event.clientY - rect.top) / rect.height}%`);
+  }
+
+  document.addEventListener('pointerdown', moveHighlight, { passive: true });
+  document.addEventListener('pointermove', moveHighlight, { passive: true });
+  document.addEventListener('pointerout', (event) => {
+    const button = event.target.closest('.button, .game-nav-actions button');
+    if (!button || button.contains(event.relatedTarget)) return;
+    button.style.removeProperty('--glint-x');
+    button.style.removeProperty('--glint-y');
+  });
+
   aimTrack.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || aimDrag || !gameOpen || aimLocked() || modalOpen()) return;
     const { left, width } = aimTrack.getBoundingClientRect();
     if (!width) return;
     const degreesPerPixel = 2 * aimLimit / width;
-    const angle = aimThumb.contains(event.target)
+    const fromThumb = aimThumb.contains(event.target);
+    const angle = fromThumb
       ? aimAngle ?? 0 : (event.clientX - left) * degreesPerPixel - aimLimit;
     event.preventDefault();
     aimThumb.focus({ preventScroll: true });
-    aimDrag = { id: event.pointerId, startX: event.clientX, angle, degreesPerPixel, moved: false };
+    aimDrag = {
+      id: event.pointerId, startX: event.clientX, angle, degreesPerPixel, moved: false,
+      x: event.clientX, time: event.timeStamp,
+    };
     aimThumb.dataset.dragging = '';
+    aimTrack.toggleAttribute('data-seek', !fromThumb);
+    if (!fromThumb) setStoryAim(angle);
     aimTrack.setPointerCapture(event.pointerId);
   });
   aimTrack.addEventListener('pointermove', (event) => {
     if (aimDrag?.id !== event.pointerId) return;
     if (!aimDrag.moved && Math.abs(event.clientX - aimDrag.startX) < 2) return;
-    aimDrag.moved = true;
+    if (!aimDrag.moved) {
+      aimDrag.moved = true;
+      delete aimTrack.dataset.seek;
+    }
+    stretchLens(event);
     setStoryAim(pointerAimAngle(event.clientX));
   });
   aimTrack.addEventListener('pointerup', (event) => {
@@ -1337,6 +1440,7 @@
     if (!Object.hasOwn(changes, event.key) && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     if (!gameOpen || aimLocked() || modalOpen()) return;
+    aimTrack.dataset.seek = '';
     if (event.key === 'Home') setStoryAim(-aimLimit);
     else if (event.key === 'End') setStoryAim(aimLimit);
     else setStoryAim((aimAngle ?? 0) + changes[event.key]);

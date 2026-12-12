@@ -262,7 +262,12 @@
         window.addEventListener('resize', this.resize);
       }
       this.resize();
-      this.frame = requestAnimationFrame(this.animate);
+    }
+
+    scheduleFrame() {
+      if (this.active && !this.paused && this.frame === null) {
+        this.frame = requestAnimationFrame(this.animate);
+      }
     }
 
     reset() {
@@ -271,6 +276,8 @@
         precisionTotal: 0, peakPrecision: 0,
       };
       this.paused = false;
+      this.previousTime = null;
+      this.scheduleFrame();
       this.currentPad = { x: 0, y: 0, rx: RADIUS_X, ry: RADIUS_Y, ornament: makeOrnament() };
       this.branches = [];
       this.branchDesigns = new Map();
@@ -358,7 +365,8 @@
         this.aim = { x: Math.sin(radians), y: -Math.cos(radians) };
         this.selectedBranch = this.alignedBranch();
       }
-      this.draw();
+      // Pointer events may arrive several times between two display frames.
+      // animate() draws the latest angle together with the rest of the pond.
       return this.selectedBranch?.id ?? null;
     }
 
@@ -388,6 +396,8 @@
     pause() {
       if (this.paused) return;
       this.paused = true;
+      cancelAnimationFrame(this.frame);
+      this.frame = null;
       this.cancel();
     }
 
@@ -395,6 +405,7 @@
       if (!this.paused) return;
       this.paused = false;
       this.previousTime = null;
+      this.scheduleFrame();
     }
 
     setActive(active) {
@@ -403,7 +414,7 @@
       this.previousTime = null;
       if (active) {
         this.resize();
-        this.frame = requestAnimationFrame(this.animate);
+        this.scheduleFrame();
       } else {
         this.cancel();
         cancelAnimationFrame(this.frame);
@@ -517,15 +528,14 @@
     }
 
     animate(now) {
-      if (!this.active) return;
-      if (!this.paused) {
-        const elapsed = this.previousTime === null ? 0 : Math.min(48, now - this.previousTime);
-        this.previousTime = now;
-        this.sceneTime += elapsed;
-        this.update(elapsed, now);
-        this.draw();
-      }
-      if (this.active) this.frame = requestAnimationFrame(this.animate);
+      this.frame = null;
+      if (!this.active || this.paused) return;
+      const elapsed = this.previousTime === null ? 0 : Math.min(48, now - this.previousTime);
+      this.previousTime = now;
+      this.sceneTime += elapsed;
+      this.update(elapsed, now);
+      this.draw();
+      this.scheduleFrame();
     }
 
     update(elapsed, now) {
@@ -641,12 +651,16 @@
       this.drawRipples();
       if (this.chargeStarted !== null) this.drawAim();
       else if (!this.endless && this.aim && !this.flight && !this.splash) this.drawDirectionGuide();
+      if (!this.endless && this.branches.length) {
+        const labelOpacity = this.flight ? 1 - this.flight.elapsed / 135
+          : this.splash ? (this.splash.age - 200) / 220 : 1;
+        if (labelOpacity > 0) this.drawBranchLabels(scale, Math.min(labelOpacity, 1));
+      }
       if (this.splash) {
         this.drawSplash();
       } else {
         this.drawFrog();
       }
-      if (!this.endless && this.branches.length) this.drawBranchLabels(scale);
       if (this.feedback) this.drawFeedback(scale);
       ctx.restore();
     }
@@ -796,7 +810,7 @@
       ellipse(ctx, target.x, target.y, 2.1 * guideScale, 1.25 * guideScale, marker);
     }
 
-    drawBranchLabels(scale) {
+    drawBranchLabels(scale, opacity) {
       const { ctx, width, height, ratio, camera } = this;
       const margin = 8;
       const gap = 11;
@@ -821,20 +835,23 @@
 
       ctx.save();
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.globalAlpha = opacity;
       ctx.font = `700 ${fontSize}px "Microsoft YaHei", "PingFang SC", sans-serif`;
       if (this.labelCache?.branches !== this.branches || this.labelCache.width !== width) {
         this.labelCache = {
           branches: this.branches, width,
-          rows: this.branches.map((branch) => wrapOptionText(ctx, branch.label, maxWidth - 18)),
+          labels: this.branches.map((branch) => {
+            const rows = wrapOptionText(ctx, branch.label, maxWidth - 18);
+            const widest = Math.max(0, ...rows.map((row) => ctx.measureText(row).width));
+            return { rows, w: Math.max(34, Math.ceil(widest) + 18), h: rows.length * lineHeight + 12 };
+          }),
         };
       }
       const calls = [];
       for (const [index, branch] of this.branches.entries()) {
-        const rows = this.labelCache.rows[index];
+        const { rows, w, h } = this.labelCache.labels[index];
         if (!rows.length) continue;
         const pad = pads[index];
-        const w = Math.max(34, Math.ceil(Math.max(...rows.map((row) => ctx.measureText(row).width))) + 18);
-        const h = rows.length * lineHeight + 12;
         const left = pad.x - pad.rx - gap - w;
         const right = pad.x + pad.rx + gap;
         const above = pad.y - pad.ry - gap - h;

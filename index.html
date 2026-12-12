@@ -18,14 +18,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=map-glass-2">
+  <link rel="stylesheet" href="style.css?v=pond-glass-3">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
   <script src="charge-audio.js" defer></script>
-  <script src="game.js?v=achievement-flip-1" defer></script>
+  <script src="game.js?v=pond-glass-3" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js?v=map-glass-2" defer></script>
+  <script src="app.js?v=pond-glass-3" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -113,40 +113,41 @@
           <strong id="attendance-progress"></strong>
         </div>
       </div>
-      <section id="aim-controls" class="aim-controls" aria-label="方向瞄准">
-        <div class="aim-readout">
-          <span class="aim-label" aria-hidden="true">方向</span>
-          <p id="aim-status" class="aim-status" role="status" aria-atomic="true">调整角度，瞄准荷叶</p>
-        </div>
-        <div class="aim-rail">
-          <div id="aim-track" class="aim-track">
-            <div class="aim-ticks" aria-hidden="true"><i></i><i></i></div>
-            <div id="aim-thumb" class="aim-thumb" tabindex="0" role="slider" aria-label="跳跃方向" aria-orientation="horizontal" aria-valuemin="-80" aria-valuemax="80" aria-valuenow="0" aria-describedby="branch-options-text"></div>
+      <div class="pond-dock">
+        <section id="aim-controls" class="aim-controls" aria-label="方向瞄准">
+          <div class="aim-readout">
+            <span class="aim-label" aria-hidden="true">方向</span>
+            <p id="aim-status" class="aim-status" role="status" aria-atomic="true">调整角度，瞄准荷叶</p>
           </div>
-          <div class="aim-markings" aria-hidden="true"><span>↖ 左</span><span>右 ↗</span></div>
+          <div class="aim-rail">
+            <span aria-hidden="true">↖ 左</span>
+            <div id="aim-track" class="aim-track">
+              <div id="aim-thumb" class="aim-thumb" tabindex="0" role="slider" aria-label="跳跃方向" aria-orientation="horizontal" aria-valuemin="-80" aria-valuemax="80" aria-valuenow="0" aria-describedby="branch-options-text">
+                <div class="aim-lens" aria-hidden="true"><canvas width="124" height="68"></canvas></div>
+              </div>
+            </div>
+            <span aria-hidden="true">右 ↗</span>
+          </div>
+          <p id="branch-options-text" class="visually-hidden"></p>
+        </section>
+        <div class="game-controls">
+          <div class="controls-copy">
+            <strong>按住蓄力，松开起跳</strong>
+            <span class="story-instructions">长按画面、跳跃键或空格键。落点越居中，分数越高。</span>
+            <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
+          </div>
+          <div class="charge" aria-hidden="true">
+            <span>蓄力</span><div class="charge-track"><i id="charge-fill"></i></div>
+          </div>
+          <button class="button jump-button" id="jump" type="button">按住跳跃</button>
+          <span class="visually-hidden" id="game-announcement" aria-live="polite"></span>
         </div>
-        <p id="branch-options-text" class="visually-hidden"></p>
-      </section>
-      <div class="game-controls">
-        <div class="controls-copy">
-          <strong>按住蓄力，松开起跳</strong>
-          <span class="story-instructions">点击滑轨或拖动滑钮瞄准，再长按画面或空格键。落点越居中，分数越高。</span>
-          <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
-        </div>
-        <div class="charge" aria-hidden="true">
-          <span>蓄力</span><div class="charge-track"><i id="charge-fill"></i></div>
-        </div>
-        <button class="button button-dark jump-button" id="jump" type="button">按住跳跃</button>
-        <span class="visually-hidden" id="game-announcement" aria-live="polite"></span>
       </div>
     </section>
   </main>
 
   <template id="film-backdrop">
-    <div class="film-stage" aria-hidden="true">
-      <img class="film-image" alt="" decoding="async">
-      <img class="film-image" alt="" decoding="async">
-    </div>
+    <div class="film-stage" aria-hidden="true"></div>
   </template>
 
   <dialog id="story-dialog" class="scene-dialog story-dialog" aria-labelledby="story-title">
