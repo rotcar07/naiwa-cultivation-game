@@ -12,6 +12,7 @@
       this.context = null;
       this.voice = null;
       this.releasing = null;
+      this.notes = new Set();
     }
 
     prepare() {
@@ -106,7 +107,53 @@
       voice.volume.gain.setTargetAtTime(0.031 + 0.064 * squeeze - 0.015 * charge, time, 0.03);
     }
 
+    landing(quality, streak) {
+      const context = this.context;
+      if (!context || context.state !== 'running') return;
+      const ping = (from, to, delay, duration, level) => {
+        const source = context.createOscillator();
+        const envelope = context.createGain();
+        const at = context.currentTime + delay;
+        const end = at + duration;
+        source.frequency.setValueAtTime(from, at);
+        source.frequency.exponentialRampToValueAtTime(to, at + duration * .48);
+        envelope.gain.setValueAtTime(0, at);
+        envelope.gain.linearRampToValueAtTime(level, at + .008);
+        envelope.gain.exponentialRampToValueAtTime(.0001, end);
+        source.connect(envelope);
+        envelope.connect(context.destination);
+        const note = { source, envelope };
+        this.notes.add(note);
+        source.onended = () => {
+          source.disconnect();
+          envelope.disconnect();
+          this.notes.delete(note);
+        };
+        source.start(at);
+        source.stop(end + .01);
+      };
+      if (quality === 'miss') {
+        ping(290, 95, 0, .17, .067);
+        ping(185, 84, .085, .16, .042);
+      } else if (quality === 'edge') {
+        ping(520, 392, 0, .18, .048);
+      } else {
+        // A rising pentatonic pair follows the current run of centre landings.
+        const scale = [523.25, 587.33, 659.25, 783.99, 880];
+        const root = scale[Math.min(Math.max((streak || 1) - 1, 0), scale.length - 1)];
+        ping(root * .93, root, 0, .22, .051);
+        ping(root * 1.5, root * 1.5, .08, .24, .027);
+      }
+    }
+
     stop() {
+      for (const { source, envelope } of this.notes) {
+        const time = this.context.currentTime;
+        envelope.gain.cancelScheduledValues(time);
+        envelope.gain.setTargetAtTime(0, time, .004);
+        source.stop(time + .025);
+      }
+      this.notes.clear();
       const voice = this.voice;
       if (!voice) return;
       this.voice = null;

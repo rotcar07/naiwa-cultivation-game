@@ -65,9 +65,13 @@
   const announcement = byId('game-announcement');
   const aimTrack = byId('aim-track');
   const aimThumb = byId('aim-thumb');
+  const aimLeft = byId('aim-left');
+  const aimRight = byId('aim-right');
   const aimLens = aimThumb.querySelector('.aim-lens');
   const aimStatus = byId('aim-status');
   const chargeFill = byId('charge-fill');
+  const chargeValue = byId('charge-value');
+  const chargeMark = byId('charge-mark');
   const branchOptionsText = byId('branch-options-text');
   const storyDialog = byId('story-dialog');
   const endingDialog = byId('ending-dialog');
@@ -110,6 +114,7 @@
   let choices = [];
   let selectedChoice = null;
   let aimAngle = null;
+  let lastAttempt = null;
   let aimDrag = null;
   let storyFlight = false;
   let completed = false;
@@ -649,6 +654,8 @@
     const ready = mode === 'endless' ? selectedChoice !== null : aimAngle !== null && !storyFlight;
     jump.disabled = !ready || cutTimer !== null || completed || retrying;
     aimThumb.setAttribute('aria-disabled', String(aimLocked()));
+    aimLeft.disabled = aimLocked() || aimAngle === -aimLimit;
+    aimRight.disabled = aimLocked() || aimAngle === aimLimit;
     if (mode !== 'story') return;
     const status = selectedChoice ? `已对准：${selectedChoice.label}`
       : aimAngle === null ? '点击滑轨或拖动滑钮' : '方向未对准';
@@ -660,6 +667,8 @@
 
   function showAimPosition(angle) {
     aimTrack.style.setProperty('--aim-position', `${50 + angle * 50 / aimLimit}%`);
+    aimTrack.style.setProperty('--aim-angle', angle + 'deg');
+    aimTrack.toggleAttribute('data-aligned', Boolean(selectedChoice));
     aimLens.style.setProperty('--glint-x', `${42 - angle * 28 / aimLimit}%`);
     aimThumb.setAttribute('aria-valuenow', String(angle));
   }
@@ -668,6 +677,8 @@
     delete aimTrack.dataset.seek;
     aimAngle = null;
     selectedChoice = null;
+    lastAttempt = null;
+    syncChargeMark();
     showAimPosition(0);
   }
 
@@ -678,6 +689,7 @@
     const branchId = game.setAim(angle);
     selectedChoice = choices.find(({ id }) => id === branchId) || null;
     showAimPosition(angle);
+    syncChargeMark();
     setGoal();
   }
 
@@ -1081,8 +1093,9 @@
     attendanceTimer = setTimeout(() => { attendanceWarning.hidden = true; }, 2550);
   }
 
-  function announceLanding({ hit, branchId, precision }) {
+  function announceLanding({ hit, branchId, precision, power, correction, quality, streak }) {
     storyFlight = false;
+    if (progress.soundEnabled && !document.hidden) chargeAudio.landing(quality, streak);
     if (!hit) {
       if (mode === 'endless') {
         announcement.textContent = `落水，本局跳中 ${runScore} 片。`;
@@ -1092,6 +1105,9 @@
       }
 
       const { misses } = game.getStats();
+      announcement.textContent = `落水，${correction}。这次蓄力 ${power}%。`;
+      lastAttempt = selectedChoice ? { angle: aimAngle, power } : null;
+      syncChargeMark();
       showAttendanceFailure(misses);
       if (misses >= courseTopics.length) {
         completed = true;
@@ -1172,7 +1188,16 @@
     }
   }
 
+  function syncChargeMark() {
+    // The old release point is useful only for a retry at the same angle.
+    const show = lastAttempt && lastAttempt.angle === aimAngle && mode === 'story';
+    chargeMark.hidden = !show;
+    if (show) chargeMark.style.left = lastAttempt.power + '%';
+    if (activeInput === null) chargeValue.textContent = show ? '上次 ' + lastAttempt.power + '%' : '0%';
+  }
+
   function updateCharge(percent) {
+    chargeValue.textContent = percent + '%';
     chargeFill.style.transform = `scaleX(${percent / 100})`;
     jump.style.setProperty('--charge-shine', `${percent * 2.4 - 120}%`);
     if (activeInput !== null && progress.soundEnabled) chargeAudio.setCharge(percent);
@@ -1265,7 +1290,10 @@
       stopNarration();
       cancelInput();
       for (const dialog of dialogs) if (dialog.open) dialog.close();
-      if (wasOpen) game.setActive(false);
+      if (wasOpen) {
+        chargeAudio.stop();
+        game.setActive(false);
+      }
     }
 
     if (gameOpen) {
@@ -1305,6 +1333,7 @@
     if (activeInput !== null || aimDrag || !gameOpen || jump.disabled || modalOpen()) return false;
     if (game.press() === false) return false;
     activeInput = input;
+    chargeValue.textContent = '0%';
     jump.dataset.charging = '';
     if (mode === 'story') setGoal();
     if (progress.soundEnabled) chargeAudio.start();
@@ -1330,6 +1359,7 @@
     delete jump.dataset.charging;
     chargeAudio.stop();
     game.cancel();
+    syncChargeMark();
     if (mode === 'story') setGoal();
   }
 
@@ -1505,8 +1535,17 @@
   for (const name of ['pointercancel', 'lostpointercapture']) {
     aimTrack.addEventListener(name, (event) => endAimDrag(event.pointerId));
   }
+  for (const [control, step] of [[aimLeft, -1], [aimRight, 1]]) {
+    control.addEventListener('click', event => {
+      if (aimDrag || !gameOpen || aimLocked() || modalOpen()) return;
+      aimTrack.dataset.seek = '';
+      setStoryAim((aimAngle ?? 0) + step);
+      if (event.detail) aimThumb.focus({ preventScroll: true });
+    });
+  }
   aimThumb.addEventListener('keydown', (event) => {
-    const changes = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2 };
+    const step = event.shiftKey ? 1 : 2;
+    const changes = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step };
     if (!Object.hasOwn(changes, event.key) && event.key !== 'Home' && event.key !== 'End') return;
     event.preventDefault();
     if (!gameOpen || aimLocked() || modalOpen()) return;
@@ -1546,7 +1585,10 @@
   });
   window.addEventListener('blur', cancelInput);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancelInput();
+    if (document.hidden) {
+      cancelInput();
+      chargeAudio.stop();
+    }
   });
   soundSwitch.setAttribute('aria-checked', String(progress.soundEnabled));
   soundSwitch.addEventListener('click', () => {

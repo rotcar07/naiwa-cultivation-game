@@ -55,8 +55,9 @@
 
   function wrapOptionText(ctx, value, maxWidth) {
     const rows = [];
+    const caption = String(value ?? '').trim().replace(/\s+/g, ' ');
     let row = '';
-    for (const character of Array.from(String(value ?? '').trim().replace(/\s+/g, ' '))) {
+    for (const character of caption) {
       if (row && ctx.measureText(row + character).width > maxWidth) {
         rows.push(row.trimEnd());
         row = character.trimStart();
@@ -65,6 +66,25 @@
       }
     }
     if (row) rows.push(row.trimEnd());
+    if (rows.length === 2) {
+      // Balance short Chinese options, keeping Latin words and punctuation intact.
+      const text = Array.from(caption);
+      let best = Infinity;
+      for (let i = 1; i < text.length; i++) {
+        const first = text.slice(0, i).join('').trim();
+        const last = text.slice(i).join('').trim();
+        if (/^[，。！？、…]/.test(last) || (/\w/.test(text[i - 1]) && /\w/.test(text[i]))) continue;
+        const a = ctx.measureText(first).width;
+        const b = ctx.measureText(last).width;
+        if (Math.max(a, b) > maxWidth) continue;
+        // Prefer a natural pause when the rows differ by at most two glyphs.
+        const cost = Math.abs(a - b) + (a < b ? 1 : 0) - (/[，。！？、]$/.test(first) ? 30 : 0);
+        if (cost >= best) continue;
+        best = cost;
+        rows[0] = first;
+        rows[1] = last;
+      }
+    }
     if (rows.length <= 5) return rows;
     const visible = rows.slice(0, 5);
     const last = Array.from(visible[4]);
@@ -165,92 +185,406 @@
     ctx.restore();
   }
 
-  const PAD_ORNAMENTS = [
-    {
-      rim: '#bfe9cb',
-      draw(ctx) {
-        for (const [x, y, size] of [[-3, -2, 3.8], [4, -1, 2.3], [1, 4, 1.7]]) {
-          ellipse(ctx, x + 0.5, y + 0.7, size, size * 0.72, 'rgba(37, 98, 74, .36)');
-          ellipse(ctx, x, y, size, size * 0.69, '#d7f5d9', '#a4d9c6', 0.55);
-          ellipse(ctx, x - size * 0.31, y - size * 0.22, size * 0.35, size * 0.18, '#fffdeb');
-        }
-      },
-    },
-    {
-      rim: '#e8d8ad',
-      draw(ctx) {
-        drawBlossom(ctx, 0, 2, 0.68);
-      },
-    },
-    {
-      rim: '#d8dace',
-      draw(ctx) {
-        ellipse(ctx, 1, 2, 7.2, 3.5, 'rgba(39, 72, 57, .21)');
-        ellipse(ctx, 3.2, 1.6, 4.1, 2.8, '#998c8c', '#c4b8a9', 0.7);
-        ellipse(ctx, -2.4, -1.3, 4.7, 3.3, '#b9aba0', '#e2d1bc', 0.9);
-        ellipse(ctx, -3.8, -2.5, 1.55, 0.65, '#eadbc6');
-      },
-    },
-    {
-      rim: '#d9eab0',
-      draw(ctx) {
-        ctx.beginPath();
-        ctx.moveTo(-4, 3.5);
-        ctx.quadraticCurveTo(-0.8, 0.5, 4.7, -4.8);
-        ctx.strokeStyle = '#367958';
-        ctx.lineWidth = 1.15;
-        ctx.stroke();
-        ellipse(ctx, 1, -2.2, 3.5, 2.6, '#cce797', '#548d61', 0.6);
-        ellipse(ctx, 4.1, 0.5, 3.4, 2.3, '#a7db8c', '#548d61', 0.6);
-        ellipse(ctx, -2.1, 1.9, 2.05, 1.3, '#e2efa6');
-      },
-    },
-    {
-      rim: '#e7dfaa',
-      draw(ctx) {
-        for (const [x, y, size] of [[-5, 1, 1.4], [-2, -4, 1.15], [1, 1, 2.7], [5, -1, 1.5], [5, 3, 1.05], [-2, 4, 0.9]]) {
-          ellipse(ctx, x, y, size, size * 0.76, '#ffe49a', '#b79853', 0.5);
-          ellipse(ctx, x - size * 0.28, y - size * 0.27, size * 0.3, size * 0.21, '#fff6c1');
-        }
-      },
-    },
-    {
-      rim: '#eed3a7',
-      draw(ctx) {
-        ellipse(ctx, 0.8, 2.3, 6.6, 3.4, 'rgba(62, 77, 54, .24)');
-        ellipse(ctx, -4.2, -0.3, 2.55, 2.55, '#453d3e');
-        ellipse(ctx, 1.2, 0, 5.4, 3.85, '#e88869', '#a95b63', 0.8);
-        for (const [x, y] of [[-0.7, -1.7], [1, 1.65], [3.6, -0.4]]) {
-          ellipse(ctx, x, y, 0.92, 0.82, '#573f48');
-        }
-        ellipse(ctx, 1.8, -2.2, 1.25, 0.42, '#ffb797');
-      },
-    },
-  ];
-
-  function makeOrnament(excluded = []) {
-    const next = prng(Math.floor(Math.random() * 4294967296));
-    const options = PAD_ORNAMENTS.filter(ornament => !excluded.includes(ornament));
-    return {
-      style: options[Math.floor(next() * options.length)],
-      x: mix(26.5, 28.5, next()),
-      y: mix(10, 12, next()) * (next() < 0.5 ? -1 : 1),
-      turn: mix(-0.35, 0.35, next()),
-      size: mix(0.9, 1.15, next()),
-    };
+  function pondDecor(palette) {
+    // Small prerendered stamps let the distant leaves drift without tracing
+    // every vein for each screen refresh.
+    return pondLeaves.map(([, , , angle], index) => {
+      const stamp = document.createElement('canvas');
+      stamp.width = 264;
+      stamp.height = 156;
+      const ctx = stamp.getContext('2d');
+      ctx.scale(3, 3);
+      ctx.translate(44, 26);
+      ellipse(ctx, 0, 3, 42, 20, null, '#ebfcde6c');
+      ellipse(ctx, 1, 3, 30, 14, palette.label + '21');
+      paintLeaf(ctx, 0, 0, 35, 17, angle, palette.distant + '6e', palette.outline + '7a');
+      if (index % 4 === 0) drawBlossom(ctx, -8, 0, .78);
+      return stamp;
+    });
   }
 
-  function drawOrnament(ctx, ornament, leafAngle) {
-    ctx.save();
-    leafOutline(ctx, 0, 0, RADIUS_X, RADIUS_Y, leafAngle);
-    ctx.clip();
+  // The outline and illustration vary, but all leaves use the same landing
+  // ellipse. The dimensions of the landing zone never depend on the artwork.
+  const PAD_TYPES = [
+    { id: 'dew',       lobes: 0,  wave: 0,    cut: .29, angle: .24,  rim: '#cbfff4', tint: '#4ad4ac', burst: '#abf8ff' },
+    { id: 'lotus',     lobes: 8,  wave: .09,  cut: .17, angle: .91,  rim: '#ffead3', tint: '#c7e875', burst: '#ff9fc3' },
+    { id: 'butterfly', lobes: 5,  wave: .08,  cut: .28, angle: -.48, rim: '#d6edff', tint: '#60c7d6', burst: '#acb8ff' },
+    { id: 'royal',     lobes: 0,  wave: 0,    cut: 0,   angle: 0,    rim: '#ffe1ac', tint: '#c6d54e', burst: '#ffd877' },
+    { id: 'maple',     lobes: 12, wave: .105, cut: .22, angle: 1.17, rim: '#ffe197', tint: '#ffac55', burst: '#ff8756' },
+    { id: 'stars',     lobes: 6,  wave: .08,  cut: .16, angle: .28,  rim: '#bafaff', tint: '#7183df', burst: '#fffaa2' },
+    { id: 'crane',     lobes: 3,  wave: .055, cut: .31, angle: .77,  rim: '#ecfff0', tint: '#85d5bf', burst: '#fffcf2' },
+    { id: 'ladybug',   lobes: 9,  wave: .085, cut: .15, angle: -.08, rim: '#efffc6', tint: '#a6e24f', burst: '#def87b' },
+  ];
+
+  function makeOrnament(bag, excluded = []) {
+    // One independent random seed per leaf, even if we animate it every frame.
+    const next = prng(Math.floor(Math.random() * 4294967296));
+    let choices = bag.filter(style => !excluded.includes(style));
+    if (!choices.length) {
+      bag.splice(0, bag.length, ...PAD_TYPES);
+      choices = bag.filter(style => !excluded.includes(style));
+    }
+    const style = choices[Math.floor(next() * choices.length)];
+    bag.splice(bag.indexOf(style), 1);
+    return { style, mirror: next() < 0.5 ? -1 : 1, phase: next() * TAU };
+  }
+
+  function polygon(ctx, points, color, stroke, width = 1) {
     ctx.beginPath();
-    ctx.rect(RADIUS_X * CENTER_RADIUS + 1, -RADIUS_Y, RADIUS_X, RADIUS_Y * 2);
+    ctx.moveTo(points[0], points[1]);
+    for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+
+  function glint(ctx, x, y, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ctx.beginPath();
+    ctx.moveTo(0, -1.25);
+    ctx.quadraticCurveTo(.13, -.13, 1, 0);
+    ctx.quadraticCurveTo(.13, .13, 0, 1.25);
+    ctx.quadraticCurveTo(-.13, .13, -1, 0);
+    ctx.quadraticCurveTo(-.13, -.13, 0, -1.25);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function padOutline(ctx, style) {
+    const { lobes, wave, cut, angle } = style;
+    ctx.beginPath();
+    if (!lobes) {
+      ctx.ellipse(0, 0, RADIUS_X, RADIUS_Y, 0, angle + cut, angle + TAU - cut);
+    } else {
+      const count = lobes * 12;
+      for (let i = 0; i <= count; i++) {
+        const theta = angle + cut + (TAU - 2 * cut) * i / count;
+        const r = 1 - wave * (.42 + .58 * Math.cos(lobes * theta + .4));
+        const x = Math.cos(theta) * r * RADIUS_X;
+        const y = Math.sin(theta) * r * RADIUS_Y;
+        if (!i) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+    }
+    if (cut) {
+      ctx.quadraticCurveTo(Math.cos(angle - cut) * 27, Math.sin(angle - cut) * 12,
+        Math.cos(angle) * 10, Math.sin(angle) * 5);
+    }
+    ctx.closePath();
+  }
+
+  function paintPadBase(ctx, style, palette, selected) {
+    const royal = style.id === 'royal';
+    const rim = selected ? '#fff2ae' : style.rim;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    // A narrow bevel and a dark lower lip separate the platform from reflections.
+    ctx.save();
+    ctx.translate(0, royal ? 7 : 5.5);
+    padOutline(ctx, style);
+    const edge = ctx.createLinearGradient(-43, 0, 43, 0);
+    edge.addColorStop(0, palette.edge[0]);
+    edge.addColorStop(.32, palette.edge[1]);
+    edge.addColorStop(1, palette.edge[2]);
+    ctx.fillStyle = edge;
+    ctx.fill();
+    ctx.strokeStyle = palette.label + '9c';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    padOutline(ctx, style);
+    const surface = ctx.createLinearGradient(-24, -19, 21, 24);
+    surface.addColorStop(0, selected ? '#fff7b3' : palette.leaf[0]);
+    surface.addColorStop(.54, selected ? '#f7cf65' : palette.leaf[1]);
+    surface.addColorStop(1, selected ? '#d7893c' : palette.leaf[2]);
+    ctx.fillStyle = surface;
+    ctx.fill();
+    ctx.save();
     ctx.clip();
-    ctx.translate(ornament.x, ornament.y);
-    ctx.rotate(ornament.turn);
-    ctx.scale(ornament.size, ornament.size);
-    ornament.style.draw(ctx);
+    ctx.fillStyle = style.tint + (selected ? '1a' : style.id === 'stars' ? '92' : '55');
+    ctx.fillRect(-46, -24, 92, 48);
+
+    const sun = ctx.createRadialGradient(-22, -14, 0, -22, -14, 48);
+    sun.addColorStop(0, '#ffffdb5c');
+    sun.addColorStop(1, '#ffffff00');
+    ctx.fillStyle = sun;
+    ctx.fillRect(-46, -24, 92, 48);
+
+    const rays = royal ? 18 : style.lobes >= 6 ? style.lobes : 9;
+    for (let i = 0; i < rays; i++) {
+      const a = (i + .5) * TAU / rays;
+      const x = Math.cos(a) * RADIUS_X;
+      const y = Math.sin(a) * RADIUS_Y;
+      const cx = Math.cos(a + .16) * 26;
+      const cy = Math.sin(a + .16) * 12;
+      ctx.beginPath();
+      ctx.moveTo(-1, 0);
+      ctx.quadraticCurveTo(cx, cy, x, y);
+      if (!royal) {
+        ctx.moveTo(cx * .52 + x * .19, cy * .52 + y * .19);
+        ctx.quadraticCurveTo(x * .74, y * .74, Math.cos(a - .2) * 39, Math.sin(a - .2) * 19);
+      }
+      ctx.strokeStyle = selected ? '#a66c283e' : palette.label + '3a';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-1, -.7);
+      ctx.quadraticCurveTo(cx, cy - .7, x, y - .7);
+      ctx.strokeStyle = '#fffed775';
+      ctx.lineWidth = .72;
+      ctx.stroke();
+    }
+    if (royal) {
+      // The raised, red-edged rim of a giant water lily.
+      ellipse(ctx, 0, 0, 42, 20, null, '#a94e49', 4);
+      ellipse(ctx, 0, -1, 41.4, 19.2, null, '#ffa275', 2.6);
+      ellipse(ctx, 0, -1.6, 40.6, 19, null, '#ffecbb', 1.1);
+      ellipse(ctx, 0, 0, 33, 15, null, '#645e352e', 1.1);
+    } else {
+      padOutline(ctx, style);
+      ctx.strokeStyle = palette.label + '31';
+      ctx.lineWidth = 4.6;
+      ctx.stroke();
+      for (let i = 0; i < 7; i++) {
+        const a = 2 * i / 7 + .05;
+        ellipse(ctx, Math.cos(a) * 37, Math.sin(a) * 17, 1.4, .7, '#ffffdd8f');
+      }
+    }
+    ctx.restore();
+    padOutline(ctx, style);
+    ctx.strokeStyle = rim;
+    ctx.lineWidth = selected ? 1.75 : 1.1;
+    ctx.stroke();
+    ellipse(ctx, -1, -.3, 3.4, 1.8, '#ffffca87');
+  }
+
+  function drawDew(ctx, x, y, radius) {
+    ellipse(ctx, x + 1, y + 2, radius * 1.1, radius * .7, '#0c535a5c');
+    const water = ctx.createRadialGradient(x - radius * .32, y - radius * .45, .2, x, y, radius);
+    water.addColorStop(0, '#ffffff');
+    water.addColorStop(.32, '#abf6ff');
+    water.addColorStop(.76, '#55bfc6');
+    water.addColorStop(1, '#18758d');
+    ellipse(ctx, x, y, radius, radius * .85, water, '#efffff', .85);
+    ellipse(ctx, x - radius * .32, y - radius * .35, radius * .25, radius * .17, '#fff');
+    ellipse(ctx, x + radius * .34, y + radius * .38, radius * .3, radius * .13, '#dcffffbf');
+  }
+
+  function drawLotus(ctx, pink) {
+    for (let row = 0; row < 2; row++) {
+      for (const side of [0, -1, 1, -2, 2]) {
+        ctx.save();
+        ctx.translate(side * 1.6, 2 + row * 1.8);
+        ctx.rotate(side * (row ? .69 : .54));
+        ctx.scale(row ? .88 : 1, row ? .72 : 1);
+        ctx.beginPath();
+        ctx.moveTo(0, 1);
+        ctx.bezierCurveTo(-7, -3, -5, -10, 0, -17);
+        ctx.bezierCurveTo(5, -10, 7, -3, 0, 1);
+        const petal = ctx.createLinearGradient(0, -17, 0, 0);
+        petal.addColorStop(0, pink ? '#ff9bb0' : '#fff8b4');
+        petal.addColorStop(.54, pink ? '#fff4e9' : '#fffef5');
+        petal.addColorStop(1, pink ? '#f57696' : '#ffbe36');
+        ctx.fillStyle = petal;
+        ctx.fill();
+        ctx.lineWidth = .85;
+        ctx.strokeStyle = pink ? '#c74672' : '#c8872f';
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ellipse(ctx, 0, 1.2, 5, 2.7, '#ffd351', '#c37934', .8);
+    ellipse(ctx, -1, .2, 2.6, .9, '#fff3b2');
+  }
+
+  function maple(ctx, size, color) {
+    ctx.save();
+    ctx.scale(size, size);
+    polygon(ctx, [-1, 6, -11, 6, -8, 3, -15, -5, -9, -4, -8, -8, -4, -5, -5, -12, -2, -10,
+      0, -17, 3, -9, 7, -12, 5, -4, 11, -9, 10, -4, 16, -6, 10, 2, 13, 4, 1, 7], color, '#ab4830', .8);
+    ctx.strokeStyle = '#ffe096';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(0, 9);
+    ctx.moveTo(-8, -3);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(9, -3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawButterfly(ctx, flap) {
+    ctx.save();
+    ctx.rotate(.24);
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side * (.7 + flap * .3), 1);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(4, -9, 18, -15, 15, -7);
+      ctx.bezierCurveTo(14, -2, 12, 1, 8, 1);
+      ctx.bezierCurveTo(12, 6, 5, 12, 0, 3);
+      ctx.closePath();
+      ctx.fillStyle = '#6254c1';
+      ctx.strokeStyle = '#302d70';
+      ctx.lineWidth = 1.6;
+      ctx.fill();
+      ctx.stroke();
+      polygon(ctx, [2, -.5, 6, -6, 12.5, -9, 9, -2.5], '#87edff');
+      ellipse(ctx, 6, 3, 2.4, 2, '#ffbee4');
+      ellipse(ctx, 13, -5, 1, 1, '#fffade');
+      ctx.beginPath();
+      ctx.moveTo(0, -3);
+      ctx.quadraticCurveTo(1, -8, 4, -9);
+      ctx.lineWidth = .9;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ellipse(ctx, 0, 0, 1.45, 6.4, '#272351');
+    ctx.restore();
+  }
+
+  function drawIllustration(ctx, id) {
+    ctx.save();
+    ctx.translate(-23, -10);
+    ellipse(ctx, 1, 4, 14, 5, '#12384640');
+    switch (id) {
+      case 'dew':
+        drawDew(ctx, 0, -3, 8.3);
+        drawDew(ctx, 11, 3, 4);
+        drawDew(ctx, -9, 5, 2.5);
+        break;
+      case 'lotus':
+        drawLotus(ctx, true);
+        ellipse(ctx, 15, 5, 3.2, 1.5, '#ffb5c7', '#f38798', .6);
+        break;
+      case 'royal':
+        ctx.translate(1, 1);
+        ctx.scale(.83, .83);
+        drawLotus(ctx, false);
+        break;
+      case 'maple':
+        ctx.rotate(-.41);
+        maple(ctx, .89, '#f97039');
+        break;
+      case 'crane':
+        // Folded wings, long neck and a tiny vermilion beak.
+        polygon(ctx, [-14, -13, 1, -3, 4, 4, -6, 2], '#a1cce1', '#426b81', .75);
+        polygon(ctx, [-17, -4, 0, 0, 7, -3, 1, 6, -6, 4], '#fff9eb', '#426b81', .8);
+        polygon(ctx, [-6, 4, 10, -15, 6, -1, 1, 6], '#fffef7', '#426b81', .8);
+        polygon(ctx, [1, 6, 12, -5, 13, -10, 7, -5], '#cae5f3', '#426b81', .8);
+        polygon(ctx, [12, -10, 18, -6, 11, -7], '#ee6445');
+        break;
+      case 'ladybug':
+        ctx.rotate(.32);
+        ellipse(ctx, -7, 0, 5.1, 5.3, '#252740');
+        ellipse(ctx, 1.5, 0, 9.2, 7.7, '#ff513c', '#692839', 1.25);
+        for (const y of [-3.3, 3.3]) {
+          ellipse(ctx, -1, y, 1.8, 1.6, '#342437');
+          ellipse(ctx, 5.1, y * .87, 1.55, 1.45, '#342437');
+        }
+        ellipse(ctx, 1, 0, 9, .6, '#762336');
+        ellipse(ctx, -9, -2, 1, 1, '#fff');
+        ellipse(ctx, 1, -5.65, 3.6, 1, '#ffa597');
+        break;
+      case 'stars':
+        ellipse(ctx, -2, -3, 10, 10, '#725abb4f');
+        polygon(ctx, [0, -13, 3.4, -6.1, 11, -5.3, 5.7, .5, 7, 7.8, .2, 4, -6.8, 7.4, -5.4, .6,
+          -11.3, -5.3, -3.4, -6], '#ffe98a', '#b37934', .85);
+        polygon(ctx, [0, -12, 0, -2, -10, -5, -3.3, -5.8], '#fffbd0');
+        glint(ctx, 13, -6, 3.6, '#fff8c4');
+        break;
+    }
+    ctx.restore();
+  }
+
+  // Cache the detailed artwork once per leaf and tint. Only moving details
+  // need new paths on subsequent frames. Old leaves are released on landing.
+  function padSprite(ornament, palette, selected, resolution) {
+    if (ornament.palette !== palette || ornament.resolution !== resolution) {
+      ornament.palette = palette;
+      ornament.resolution = resolution;
+      ornament.sprites = {};
+    }
+    const key = selected ? 'gold' : 'plain';
+    if (!ornament.sprites[key]) {
+      const sprite = document.createElement('canvas');
+      sprite.width = 96 * resolution;
+      sprite.height = 68 * resolution;
+      const paint = sprite.getContext('2d');
+      paint.scale(resolution, resolution);
+      paint.translate(48, 34);
+      paintPadBase(paint, ornament.style, palette, selected);
+      drawIllustration(paint, ornament.style.id);
+      ornament.sprites[key] = sprite;
+    }
+    return ornament.sprites[key];
+  }
+
+  function animateOrnament(ctx, ornament, time) {
+    const t = time / 1000 + ornament.phase;
+    const id = ornament.style.id;
+    if (id === 'butterfly') {
+      ctx.save();
+      ctx.translate(-23, -13 + 1.6 * Math.sin(t * 2.4));
+      drawButterfly(ctx, (Math.cos(t * 7.5) + 1) / 2);
+      ctx.restore();
+    } else if (id === 'stars') {
+      for (let i = 0; i < 3; i++) {
+        const x = 19 + 12 * Math.cos(i * 2 + t * 1.2);
+        const y = -8 + 6 * Math.sin(i + t * 1.6);
+        const r = 1.45 + .75 * Math.sin(t * 2.8 + i);
+        ellipse(ctx, x, y, r * 2.8, r * 2.8, '#fff6824e');
+        glint(ctx, x, y, r, '#fffed2');
+      }
+    } else if (id === 'dew') {
+      glint(ctx, -26, -16, 2.8 + 1.8 * Math.sin(t * 3.4), '#ffffff');
+    }
+  }
+
+  function landingBurst(ctx, feedback) {
+    const { age, x, y, quality, ornament } = feedback;
+    if (!ornament || age >= 535) return;
+    const t = age / 535;
+    const { id, burst } = ornament.style;
+    const count = quality === 'center' ? 17 : 9;
+    const fade = Math.min(1, 9 * t, (1 - t) * 2.7);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = fade;
+    for (let i = 0; i < count; i++) {
+      const angle = ornament.phase + TAU * i / count;
+      const radius = (i % 3 * 12 + 56) * (1 - (1 - t) ** 3);
+      const lift = (23 + i % 4 * 11) * 4 * t * (1 - t);
+      const size = 3.3 + (i % 4) * .88;
+      ctx.save();
+      ctx.translate(Math.cos(angle) * radius, Math.sin(angle) * radius * .42 - lift + 8 * t);
+      ctx.rotate(angle + t * 3.4);
+      if (i % 3 === 0 || id === 'stars' || id === 'royal') {
+        glint(ctx, 0, 0, size + 1.8, '#ae6e2973');
+        glint(ctx, 0, 0, size, i % 3 ? burst : '#fff8c6');
+      } else if (id === 'maple') {
+        maple(ctx, size / 12, burst);
+      } else if (id === 'crane') {
+        polygon(ctx, [-size, -size, size, 0, -size * .66, size], burst, '#517792', .6);
+      } else if (id === 'dew') {
+        ellipse(ctx, 0, 0, size * .7, size, '#9febf4bc', '#fffffc', .9);
+      } else {
+        ellipse(ctx, 0, 0, size * .57, size * 1.21, burst, '#fffeebbc', .85);
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -261,6 +595,7 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.palette = palettes[options.palette] ?? palettes.lotus;
+      this.reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
       this.onScore = options.onScore ?? (() => {});
       this.onState = options.onState ?? (() => {});
       this.onCharge = options.onCharge ?? (() => {});
@@ -271,6 +606,7 @@
       this.frame = null;
       this.previousTime = null;
       this.sceneTime = 0;
+      this.swimTime = 0;
       this.width = 0;
       this.height = 0;
       this.ratio = 1;
@@ -303,12 +639,14 @@
       this.paused = false;
       this.previousTime = null;
       this.scheduleFrame();
-      this.currentPad = { x: 0, y: 0, rx: RADIUS_X, ry: RADIUS_Y, ornament: makeOrnament() };
+      this.leafBag = [];
+      this.currentPad = { x: 0, y: 0, rx: RADIUS_X, ry: RADIUS_Y, ornament: makeOrnament(this.leafBag) };
       this.branches = [];
       this.branchDesigns = new Map();
       this.selectedBranch = null;
       this.aim = null;
       this.score = 0;
+      this.centerRun = 0;
       this.chargeStarted = null;
       this.charge = -1;
       this.squash = 0;
@@ -354,7 +692,7 @@
           ];
           this.branchDesigns.set(direction, {
             size: mix(minSize, maxSize, Math.random()),
-            ornament: makeOrnament(used),
+            ornament: makeOrnament(this.leafBag, used),
           });
         }
         const { size, ornament } = this.branchDesigns.get(direction);
@@ -400,6 +738,7 @@
       }
       // Pointer events may arrive several times between two display frames.
       // animate() draws the latest angle together with the rest of the pond.
+      this.aimChanged = true;
       return this.selectedBranch?.id ?? null;
     }
 
@@ -476,10 +815,22 @@
       const branch = quality === 'miss'
         ? this.selectedBranch ?? (radius <= 1.5 ? pad : null)
         : pad;
+      // Inside an aimed corridor the ellipse's distance gradient tells us
+      // whether we released before or after the pad, even on an oblique shot.
+      let correction = '';
+      if (quality === 'miss') {
+        const goal = this.selectedBranch;
+        if (!goal) correction = '方向偏了';
+        else {
+          const slope = (destination.x - goal.x) * (destination.x - x) / goal.rx ** 2
+            + (destination.y - goal.y) * (destination.y - y) / goal.ry ** 2;
+          correction = slope < 0 ? '蓄力不足' : '蓄力过头';
+        }
+      }
       this.chargeStarted = null;
       this.updateCharge(0);
       this.flight = {
-        start: { x, y }, end: destination, branch, quality, precision, elapsed: 0,
+        start: { x, y }, end: destination, branch, quality, precision, power, correction, elapsed: 0,
         duration: mix(380, 620, power),
         height: mix(34, 92, power) - Math.max(0, Math.abs(destination.y - y) - 100) * 0.19,
       };
@@ -563,9 +914,23 @@
     animate(now) {
       this.frame = null;
       if (!this.active || this.paused) return;
+      // Limit only ambient animation. A pointer/keyboard move, charge, flight
+      // or splash gets the next available frame, including on 120 Hz screens.
+      const idle = !this.aimChanged && this.chargeStarted === null && !this.flight &&
+        !this.feedback && !this.splash && !this.ripples.length && !this.recoveryFade && this.squash < .001;
+      if (idle && this.previousTime !== null && now - this.previousTime < 32) {
+        this.scheduleFrame();
+        return;
+      }
+      this.aimChanged = false;
       const elapsed = this.previousTime === null ? 0 : Math.min(48, now - this.previousTime);
       this.previousTime = now;
-      this.sceneTime += elapsed;
+      if (!this.reducedMotion?.matches) {
+        this.sceneTime += elapsed;
+        const wave = this.ripples.at(-1);
+        const rush = wave ? 2.6 * (1 - wave.age / wave.duration) ** 2 : 0;
+        this.swimTime += elapsed * (1 + rush);
+      }
       this.update(elapsed, now);
       this.draw();
       this.scheduleFrame();
@@ -610,7 +975,8 @@
     }
 
     sceneScale() {
-      return Math.min(this.width / 475, this.height / 320);
+      // Use more of a narrow screen without changing any world-space distances.
+      return Math.min(this.width / (this.endless ? 335 : 410), this.height / 282, 2.6);
     }
 
     frameCamera(amount) {
@@ -628,8 +994,13 @@
         right + 12 - viewWidth / 2,
         left - 12 + viewWidth / 2,
       );
+      const portraitOffset = Math.max(0, viewHeight - 300) * .18;
+      // A two-way choice can have two long captions. Leave room for both
+      // above the leaves on short screens, before the player starts aiming.
+      const captionLimit = this.branches.length === 2 ? top + (this.height * .69 - 67) / scale : Infinity;
+      const targetY = Math.min(this.currentPad.y + portraitOffset, captionLimit);
       this.camera.y = clamp(
-        mix(this.camera.y, this.currentPad.y, amount),
+        mix(this.camera.y, targetY, amount),
         this.currentPad.y + this.currentPad.ry + 18 - viewHeight * 0.31,
         top - 18 + viewHeight * 0.69,
       );
@@ -643,7 +1014,11 @@
       this.stats.attempts += 1;
       this.stats.precisionTotal += precision;
       this.stats.peakPrecision = Math.max(this.stats.peakPrecision, precision);
-      this.feedback = { x, y, quality, precision, name, age: 0 };
+      this.centerRun = quality === 'center' ? this.centerRun + 1 : 0;
+      this.feedback = {
+        x, y, quality, precision, name, age: 0, streak: this.centerRun,
+        ornament: hit ? branch.ornament : null, correction: flight.correction,
+      };
       if (hit) {
         this.score += 1;
         this.stats.hits += 1;
@@ -664,7 +1039,8 @@
         this.ripples.push({ x, y, age: 0, duration: 910, size: 1.45 });
         this.changeState('retrying');
       }
-      this.onLanding({ hit, quality, precision, branchId: branch?.id ?? null, name, score: this.score, x, y });
+      this.onLanding({ hit, quality, precision, branchId: branch?.id ?? null, name, score: this.score, x, y,
+        power: Math.round(flight.power * 100), correction: flight.correction, streak: this.centerRun });
     }
 
     draw() {
@@ -679,11 +1055,10 @@
       ctx.scale(scale, scale);
       ctx.translate(-this.camera.x, -this.camera.y);
 
-      for (const branch of this.branches) this.drawPad(branch);
-      this.drawPad(this.currentPad);
+      for (const branch of this.branches) this.drawPad(branch, scale);
+      this.drawPad(this.currentPad, scale);
       this.drawRipples();
-      if (this.chargeStarted !== null) this.drawAim();
-      else if (!this.endless && this.aim && !this.flight && !this.splash) this.drawDirectionGuide();
+      if (this.feedback && !this.reducedMotion?.matches) landingBurst(ctx, this.feedback);
       if (!this.endless && this.branches.length) {
         const labelOpacity = this.flight ? 1 - this.flight.elapsed / 135
           : this.splash ? (this.splash.age - 200) / 220 : 1;
@@ -693,6 +1068,8 @@
         this.drawSplash();
       } else {
         this.drawFrog();
+        if (this.chargeStarted !== null) this.drawAim(scale);
+        else if (!this.endless && this.aim && !this.flight) this.drawDirectionGuide(scale);
       }
       if (this.feedback) this.drawFeedback(scale);
       ctx.restore();
@@ -715,6 +1092,7 @@
       ctx.fillStyle = sunlight;
       ctx.fillRect(0, 0, width, height);
 
+      this.drawKoi();
       ctx.lineCap = 'round';
       for (const mark of waterMarks) {
         const x = mark.x * width;
@@ -739,114 +1117,195 @@
       }
 
       const detailScale = clamp(Math.min(width / 550, height / 300), 0.64, 1.55);
-      for (const [index, [x, y, size, angle]] of pondLeaves.entries()) {
+      if (this.decor?.palette !== palette) this.decor = { palette, leaves: pondDecor(palette) };
+      for (const [index, [x, y, size]] of pondLeaves.entries()) {
         const leafSize = size * detailScale;
         const left = width * x + Math.sin(time * 0.38 + index) * 2;
         const top = height * y + Math.sin(time * 0.66 + index) * 2;
-        ellipse(ctx, left, top + 3, 42 * leafSize, 20 * leafSize, null, 'rgba(235, 252, 222, .34)');
-        ellipse(ctx, left + 1, top + 3, 30 * leafSize, 14 * leafSize, palette.label + '21');
-        paintLeaf(ctx, left, top, 35 * leafSize, 17 * leafSize, angle, palette.distant + '6e', palette.outline + '7a');
-        if (index % 4 === 0 || index === 8) {
-          drawBlossom(ctx, left - 8 * leafSize, top, leafSize * 0.78);
-        }
+        ctx.drawImage(this.decor.leaves[index], left - 44 * leafSize, top - 26 * leafSize, 88 * leafSize, 52 * leafSize);
       }
     }
 
-    drawPad(pad) {
-      const { ctx, palette } = this;
+    drawKoi() {
+      // Stay out of the jumping lane. On phones there is only one fish,
+      // crossing below the action instead of swimming through the targets.
+      const { ctx, width, height, palette } = this;
+      const wide = width / this.sceneScale() > 690;
+      const time = this.swimTime / 1000;
+      for (let i = 0; i < (wide ? 2 : 1); i++) {
+        const phase = time * (i ? .28 : .33) + (i ? 3.9 : 1.4);
+        const rx = width * (wide ? .074 : .29);
+        const ry = height * (wide ? .25 : .04);
+        const x = width * (wide ? i ? .833 : .167 : .5) + rx * Math.cos(phase);
+        const y = height * (wide ? .49 : .89) + ry * Math.sin(phase);
+        const scale = clamp(Math.min(width / 740, height / 355), .60, 1.2) * (i ? .84 : 1);
+        const sway = 6 * Math.sin(time * 3.8 + i);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.atan2(ry * Math.cos(phase), -rx * Math.sin(phase)));
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = palette === palettes.night ? .33 : .39;
+        const fins = i ? '#fff7c7' : '#ee9158';
+        ctx.beginPath();
+        ctx.moveTo(-14, sway * .35);
+        ctx.quadraticCurveTo(-26, sway - 8, -32, sway - 8);
+        ctx.quadraticCurveTo(-23, sway, -32, sway + 8);
+        ctx.quadraticCurveTo(-23, sway + 7, -14, sway * .35);
+        ctx.fillStyle = fins;
+        ctx.fill();
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(1, 7 * side, 6, 2.7, -.7 * side, 0, TAU);
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.moveTo(-21, sway * .64);
+        ctx.bezierCurveTo(-6, -5 + sway * .3, 3, -10, 14, -6);
+        ctx.bezierCurveTo(25, -2, 22, 6, 11, 7);
+        ctx.bezierCurveTo(-2, 9, -9, 3 + sway * .3, -21, sway * .64);
+        ctx.fillStyle = '#fffce8';
+        ctx.fill();
+        ctx.clip();
+        ellipse(ctx, 13, -2, 5.2, 5.5, '#ee7549');
+        ellipse(ctx, 1, 3, 6.7, 5, i ? '#e6b055' : '#ee7549');
+        ellipse(ctx, -8, -2, 4.6, 4, palette.label);
+        ellipse(ctx, 15.5, -4.4, 1, 1, palette.label);
+        ellipse(ctx, 15.5, 4.4, 1, 1, palette.label);
+        ctx.restore();
+      }
+    }
+
+    drawPad(pad, scale) {
+      const { ctx, palette, sceneTime } = this;
       const current = pad === this.currentPad;
       const selected = pad === this.selectedBranch;
       const bend = current ? this.landing / 68 : 0;
-      const angle = pad.x < 0 ? -0.1 : 0.1;
+      const size = pad.rx / RADIUS_X;
+      const resolution = clamp(Math.ceil(this.ratio * scale * size), 2, 5);
 
       ctx.save();
       ctx.translate(pad.x, pad.y + bend);
-      ctx.scale(pad.rx / RADIUS_X, pad.ry / RADIUS_Y);
-      ellipse(ctx, 0, 17, RADIUS_X + 15, RADIUS_Y + 3, palette.label + '20');
-      ellipse(ctx, 0, 17, RADIUS_X + 20, RADIUS_Y + 5, null, 'rgba(241, 253, 224, .26)', 1);
-      leafOutline(ctx, 0, 8, RADIUS_X, RADIUS_Y, angle);
-      const edge = ctx.createLinearGradient(-RADIUS_X, 0, RADIUS_X, 24);
-      edge.addColorStop(0, palette.edge[0]);
-      edge.addColorStop(0.5, palette.edge[1]);
-      edge.addColorStop(1, palette.edge[2]);
-      ctx.fillStyle = edge;
-      ctx.fill();
+      ctx.scale(size, pad.ry / RADIUS_Y);
+      ellipse(ctx, 0, 12, 48, 22, palette.label + '34');
+      ellipse(ctx, 0, 10, 54, 26, null, '#f1fde05e', 1.05);
+      if (selected) {
+        const pulse = (Math.sin(sceneTime / 260) + 1) / 2;
+        ellipse(ctx, 0, 3, 49 + pulse * 5, 24 + pulse * 3, null, '#fff6b4af', 1.6);
+      }
 
-      const surface = ctx.createLinearGradient(-31, -20, 21, 25);
-      surface.addColorStop(0, selected ? '#fff7a7' : palette.leaf[0]);
-      surface.addColorStop(0.58, selected ? '#eac55f' : palette.leaf[1]);
-      surface.addColorStop(1, selected ? '#bf8737' : palette.leaf[2]);
-      const rim = palette === palettes.lotus ? pad.ornament.style.rim : palette.outline;
-      paintLeaf(ctx, 0, 0, RADIUS_X, RADIUS_Y, angle, surface, selected ? '#fff8d0' : rim);
-
-      ellipse(ctx, -21, -10, 2.1, 1.1, 'rgba(255,255,215,.65)');
-      ellipse(ctx, -16, -13, 1.15, 0.75, 'rgba(255,255,215,.48)');
-      ellipse(ctx, 17, 13, 1.1, 0.68, 'rgba(255,255,215,.45)');
-      drawOrnament(ctx, pad.ornament, angle);
-      if (!current && selected) this.drawTarget(0, 0);
-      ctx.restore();
-    }
-
-    drawTarget(x, y) {
-      const { ctx } = this;
-      const wave = (Math.sin(this.sceneTime / 280) + 1) / 2;
-      ellipse(ctx, x, y, RADIUS_X * CENTER_RADIUS, RADIUS_Y * CENTER_RADIUS,
-        'rgba(253, 252, 207, .13)', 'rgba(255, 253, 220, .94)', 1.45);
-      ellipse(ctx, x, y - 0.5, 3, 1.6, '#fff3a9');
-      ctx.beginPath();
-      ctx.moveTo(x, y - 30 - wave * 3);
-      ctx.lineTo(x + 3, y - 25 - wave * 3);
-      ctx.lineTo(x, y - 20 - wave * 3);
-      ctx.lineTo(x - 3, y - 25 - wave * 3);
-      ctx.closePath();
-      ctx.fillStyle = '#fff7ce';
-      ctx.fill();
-    }
-
-    drawDirectionGuide() {
-      const { ctx, frog, aim } = this;
-      const distance = 64;
-      const x = frog.x + aim.x * distance;
-      const y = frog.y + aim.y * distance;
+      const { ornament } = pad;
       ctx.save();
-      ctx.strokeStyle = 'rgba(40, 90, 66, .6)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([7, 5]);
-      ctx.beginPath();
-      ctx.moveTo(frog.x + aim.x * 12, frog.y + aim.y * 12);
-      ctx.lineTo(x, y);
-      ctx.stroke();
-      ctx.strokeStyle = '#fff7d2';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(x - aim.x * 11 - aim.y * 4, y - aim.y * 11 + aim.x * 4);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x - aim.x * 11 + aim.y * 4, y - aim.y * 11 - aim.x * 4);
-      ctx.stroke();
+      ctx.scale(ornament.mirror, 1);
+      ctx.drawImage(padSprite(ornament, palette, selected, resolution), -48, -34, 96, 68);
+      animateOrnament(ctx, ornament, sceneTime);
+      ctx.restore();
+
+      if (selected) {
+        // Trace the exact hit area even on a lobed leaf or over its notch.
+        ellipse(ctx, 0, 0, RADIUS_X, RADIUS_Y, null, '#fffcdcbb', 1.2);
+        ellipse(ctx, 0, 0, RADIUS_X * CENTER_RADIUS, RADIUS_Y * CENTER_RADIUS,
+          '#fff8bf52', '#713c1878', 2.5);
+        ellipse(ctx, 0, 0, RADIUS_X * CENTER_RADIUS, RADIUS_Y * CENTER_RADIUS,
+          null, '#fffde8', 1.45);
+        ellipse(ctx, 0, 0, 3.1, 1.7, '#fffde8', '#915622a3', 1);
+        if (this.endless) {
+          // Only endless mode has a fixed goal. Story mode has an aiming dart.
+          ctx.save();
+          ctx.translate(0, -33 + Math.sin(sceneTime / 240) * 1.6);
+          ctx.scale(1 / size, 1 / size);
+          ctx.lineJoin = 'round';
+          polygon(ctx, [-8, -5, 0, -2, 8, -5, 0, 4.5], '#fff0a1', '#764323', 1.4);
+          ctx.restore();
+        }
+      }
       ctx.restore();
     }
 
-    drawAim() {
-      const { ctx } = this;
-      const { power } = this;
+    guideShape(scale, aim, distance = Infinity) {
+      const ui = clamp(1 / scale, .69, 1.25);
+      // Clear the sprite's head when pointing straight up, but keep the
+      // pointer close to its side for short jumps. No snap to a target.
+      const arm = 13 * Math.exp(-(((aim.y + .78) / .23) ** 2)) * clamp(aim.x * 3, 0, 1);
+      const body = 35 + 38 * aim.y ** 4 + arm;
+      const room = distance - Math.max(11 * ui, 9);
+      const tail = clamp((room - body) / ui - 24, 0, 9) * clamp((aim.y + .98) / .18, 0, 1);
+      const size = clamp((room - body) / 24, .65 * ui, ui);
+      return { tip: Math.min(room, body + (24 + tail) * size), size, tail };
+    }
+
+    drawDirectionGuide(scale) {
+      const { ctx, frog, aim, selectedBranch, palette } = this;
+      const distance = selectedBranch ? Math.hypot(selectedBranch.x - frog.x, selectedBranch.y - frog.y) : Infinity;
+      const { tip, size, tail } = this.guideShape(scale, aim, distance);
+      const ink = selectedBranch ? '#82420e' : palette.label;
+      ctx.save();
+      ctx.translate(frog.x + aim.x * tip, frog.y + aim.y * tip);
+      ctx.rotate(Math.atan2(aim.x, -aim.y));
+      ctx.scale(size, size);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // A folded, two-tone dart with a keyline on both light and dark water.
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(10, 21);
+      ctx.quadraticCurveTo(10.5, 22.4, 8.7, 21.7);
+      ctx.lineTo(0, 17);
+      ctx.lineTo(-8.7, 21.7);
+      ctx.quadraticCurveTo(-10.5, 22.4, -10, 21);
+      ctx.closePath();
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 4.3;
+      ctx.stroke();
+      ctx.fillStyle = selectedBranch ? '#fff5ac' : '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#fffef1';
+      ctx.lineWidth = 1.55;
+      ctx.stroke();
+      polygon(ctx, [0, 2, 8.7, 20.5, 0, 16.1], selectedBranch ? '#f39c25' : '#69cada');
+
+      if (tail) {
+        ctx.globalAlpha = tail / 9;
+        ctx.translate(0, 25 + Math.sin(this.sceneTime / 190) * 1.2);
+        ctx.beginPath();
+        ctx.moveTo(-5.8, 3);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(5.8, 3);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = ink;
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = selectedBranch ? '#ffdc62' : '#ffffff';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    drawAim(scale) {
+      const { ctx, power, frog } = this;
       const target = this.predictedLanding(power);
-      const distance = Math.hypot(target.x - this.frog.x, target.y - this.frog.y);
+      const distance = Math.hypot(target.x - frog.x, target.y - frog.y);
       const amount = Math.floor(distance / (this.endless ? 15 : 10));
+      const ui = clamp(1 / scale, .68, 1.4);
       for (let index = 2; index < amount; index += 1) {
         const step = index / amount;
-        const x = mix(this.frog.x, target.x, step);
-        const y = mix(this.frog.y, target.y, step) - Math.sin(Math.PI * step) * (12 + power * 42);
-        if (!this.endless && Math.hypot(x - this.frog.x, y - this.frog.y) > 68) break;
-        ellipse(ctx, x, y, 1.8, 1.65, 'rgba(255, 250, 218, .72)');
+        const x = mix(frog.x, target.x, step);
+        const y = mix(frog.y, target.y, step) - Math.sin(Math.PI * step) * (12 + power * 42);
+        if (!this.endless && Math.hypot(x - frog.x, y - frog.y) > 68) break;
+        ellipse(ctx, x, y, 1.8 * ui, 1.8 * ui, '#fffbd8eb', '#17344282', .95 * ui);
       }
-      const { pad, radius } = this.landingAt(target);
+      const { radius } = this.landingAt(target);
       const quality = landingQuality(radius);
-      const marker = { center: '#fcffe6', edge: '#fff0ae', miss: '#ffe6d6' }[quality];
-      const guideScale = Math.max(0.72, (pad?.rx ?? RADIUS_X) / RADIUS_X);
-      ellipse(ctx, target.x, target.y, 7 * guideScale, 3.8 * guideScale, 'rgba(255, 247, 185, .42)', marker, 1.4);
-      ellipse(ctx, target.x, target.y, 2.1 * guideScale, 1.25 * guideScale, marker);
+      const marker = { center: '#63ffe0', edge: '#ffd95a', miss: '#ff947a' }[quality];
+      ctx.save();
+      ctx.translate(target.x, target.y);
+      ctx.scale(ui, ui);
+      // A hollow reticle leaves the centre of the landing surface visible.
+      ellipse(ctx, 0, 0, 8.3, 5.4, '#16284535', '#1a253ad9', 3.8);
+      ellipse(ctx, 0, 0, 8.3, 5.4, null, marker, 2);
+      if (quality === 'center') glint(ctx, 0, 0, 3.8, '#ffffff');
+      else ellipse(ctx, 0, 0, 2, 1.4, '#fff', '#23334ec9', .9);
+      ctx.restore();
     }
 
     layoutBranchLabels(scale, lineHeight) {
@@ -861,13 +1320,28 @@
         ry: pad.ry * scale,
       });
       const pads = this.branches.map(project);
-      const current = project(this.currentPad);
-      const obstacles = pads.map(({ x, y, rx, ry }) => ({
+      const start = this.flight?.start ?? this.splash?.start ?? this.frog;
+      const current = project({ ...this.currentPad, x: start.x, y: start.y });
+      const obstacles = [...pads, project(this.currentPad)].map(({ x, y, rx, ry }) => ({
         x: x - rx, y: y - ry - 2, width: rx * 2, height: ry * 2 + 4,
       }));
       obstacles.push({
-        x: current.x - 29 * scale, y: current.y - 68 * scale,
-        width: 75 * scale, height: (68 + this.currentPad.ry) * scale,
+        x: current.x - 32 * scale, y: current.y - 70 * scale,
+        width: 76 * scale, height: 76 * scale,
+      });
+
+      // Reserve the possible pointer positions once, including off-centre
+      // starts. Never displace a caption in response to the live aim.
+      const guides = this.branches.map(branch => {
+        const dx = branch.x - start.x;
+        const dy = branch.y - start.y;
+        const distance = Math.hypot(dx, dy);
+        const aim = { x: dx / distance, y: dy / distance };
+        const { tip, size } = this.guideShape(scale, aim, distance);
+        const half = 18 * size * scale;
+        const mid = (tip - 12 * size) * scale;
+        return { x: current.x + aim.x * mid - half, y: current.y + aim.y * mid - half,
+          width: half * 2, height: half * 2 };
       });
 
       const calls = [];
@@ -901,7 +1375,8 @@
           const candidate = { x, y, width: w, height: h };
           const distance = Math.hypot(x + w / 2 - pad.x, y + h / 2 - pad.y);
           const collisions = obstacles.reduce((total, obstacle) => total + overlapArea(candidate, obstacle), 0);
-          const cost = collisions * 8 + distance + (y > pad.y ? 9 : 0);
+          const obstruction = guides.reduce((total, guide) => total + overlapArea(candidate, guide), 0);
+          const cost = collisions * 16 + obstruction + distance + (y > pad.y ? 9 : 0);
           if (cost >= bestCost) continue;
           bestCost = cost;
           rect = candidate;
@@ -914,7 +1389,7 @@
 
     drawBranchLabels(scale, opacity) {
       const { ctx, width, height, ratio, branches } = this;
-      const fontSize = width < 500 ? 14 : 15;
+      const fontSize = height < 245 || width < 280 ? 13 : width < 500 ? 14 : 15;
       const lineHeight = fontSize + 4;
       ctx.save();
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -962,37 +1437,39 @@
     }
 
     drawFeedback(scale) {
-      const { ctx, feedback, camera } = this;
-      const { age, quality, precision, name } = feedback;
+      const { ctx, feedback, camera, ratio, width, height } = this;
+      const { age, quality, precision, name, correction, streak } = feedback;
       const missed = quality === 'miss';
-      const label = { center: '中心命中', edge: '擦边落地', miss: '落水，原地重跳' }[quality];
-      const characters = Array.from(String(name ?? ''));
-      const title = characters.length > 10 ? `${characters.slice(0, 10).join('')}…` : characters.join('');
-      const details = `${precision} 分 · ${label}`;
-      const text = this.endless || missed || !title ? details : `${title} · ${details}`;
+      const center = streak >= 2 ? '连续居中 ×' + streak : '中心命中';
+      const label = missed ? correction : quality === 'center' ? center : '擦边落地';
+      const points = precision + ' 分 · ' + label;
+      const title = this.endless || missed || !name ? '' : name + ' · ';
       ctx.save();
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.font = '700 15px "Microsoft YaHei", "PingFang SC", sans-serif';
-      const width = ctx.measureText(text).width + 30;
-      const height = 34;
-      const fade = Math.min(age / 90, (FEEDBACK_DURATION - age) / 250, 1);
-      const jump = Math.sin(Math.min(1, age / 330) * Math.PI) * 9;
-      const left = camera.x - this.width / (2 * scale);
-      const right = left + this.width / scale;
-      const top = camera.y - this.height * 0.69 / scale;
-      const x = clamp(feedback.x, left + width / 2 + 8, right - width / 2 - 8);
-      const y = Math.max(top + height / 2 + 8, feedback.y - (missed ? 34 : 79) - jump - age / 68);
-      const ink = { center: '#214f38', edge: '#6e501d', miss: '#754738' }[quality];
-      const fill = { center: '#fffde6', edge: '#fff2c7', miss: '#fff0e5' }[quality];
+      const text = ctx.measureText(title + points).width + 46 > width ? points : title + points;
+      const w = ctx.measureText(text).width + 28;
+      const h = 34;
+      const fade = Math.min(age / 70, (FEEDBACK_DURATION - age) / 230, 1);
+      const rise = this.reducedMotion?.matches ? 0 : Math.sin(Math.min(1, age / 330) * Math.PI) * 9 + age / 68;
+      const x = clamp(width / 2 + (feedback.x - camera.x) * scale, w / 2 + 8, width - w / 2 - 8);
+      const top = height * .69 + (feedback.y - camera.y) * scale;
+      const y = clamp(top - (missed ? 32 : 71 * scale + 17) - rise, h / 2 + 8, height - h / 2 - 8);
+      const ink = { center: '#154436', edge: '#694017', miss: '#753425' }[quality];
+      const fill = { center: '#effff5', edge: '#fff2c7', miss: '#fff0e5' }[quality];
       ctx.globalAlpha = fade;
       ctx.translate(x, y);
       ctx.beginPath();
-      ctx.roundRect(-width / 2, -height / 2, width, height, 17);
+      ctx.roundRect(-w / 2, -h / 2, w, h, 17);
       ctx.fillStyle = fill;
-      ctx.shadowColor = 'rgba(36, 77, 49, .19)';
+      ctx.shadowColor = '#244d3136';
       ctx.shadowBlur = 9;
       ctx.shadowOffsetY = 3;
       ctx.fill();
       ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = ink + '72';
+      ctx.lineWidth = 1;
+      ctx.stroke();
       ctx.fillStyle = ink;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

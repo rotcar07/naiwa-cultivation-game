@@ -18,14 +18,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=pond-colors-4">
+  <link rel="stylesheet" href="style.css?v=lily-dart-5">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
-  <script src="charge-audio.js" defer></script>
-  <script src="game.js?v=pond-colors-4" defer></script>
+  <script src="charge-audio.js?v=lily-dart-5" defer></script>
+  <script src="game.js?v=lily-dart-5" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js?v=pond-colors-4" defer></script>
+  <script src="app.js?v=lily-dart-5" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -95,7 +95,7 @@
     <div class="game-nav">
       <a class="back-link" href="#home" aria-label="返回首页"><span>返回<span>首页</span></span></a>
       <div class="game-nav-actions">
-        <button id="sound-switch" class="sound-switch" type="button" role="switch" aria-label="蓄力音效" aria-checked="true">
+        <button id="sound-switch" class="sound-switch" type="button" role="switch" aria-label="游戏音效" aria-checked="true">
           <span>音效</span>
           <svg class="sound-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
             <path d="M3 9h4l5-4v14l-5-4H3Z" fill="currentColor"/>
@@ -138,24 +138,31 @@
             <span class="aim-reserve" aria-hidden="true"></span>
           </div>
           <div class="aim-rail">
-            <span aria-hidden="true">↖ 左</span>
+            <button type="button" class="rail-edge" id="aim-left" aria-label="向左微调 1 度" title="向左微调 1°"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16 16 4 4H13M4 4v9"/></svg>左</button>
             <div id="aim-track" class="aim-track">
               <div id="aim-thumb" class="aim-thumb" tabindex="0" role="slider" aria-label="跳跃方向" aria-orientation="horizontal" aria-valuemin="-80" aria-valuemax="80" aria-valuenow="0" aria-describedby="branch-options-text">
-                <div class="aim-lens" aria-hidden="true"><canvas width="124" height="68"></canvas></div>
+                <div class="aim-lens" aria-hidden="true">
+                  <canvas width="124" height="68"></canvas>
+                  <svg class="aim-compass" viewBox="0 0 24 24">
+                    <path d="M12 1 22 22 12 17 2 22Z" fill="currentColor" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/>
+                    <path d="M12 3 20.5 20 12 16Z" fill="#fff" fill-opacity=".35"/>
+                  </svg>
+                </div>
               </div>
             </div>
-            <span aria-hidden="true">右 ↗</span>
+            <button type="button" class="rail-edge" id="aim-right" aria-label="向右微调 1 度" title="向右微调 1°">右<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 16 16 4H7M16 4v9"/></svg></button>
           </div>
           <p id="branch-options-text" class="visually-hidden"></p>
         </section>
         <div class="game-controls">
           <div class="controls-copy">
             <strong>按住蓄力，松开起跳</strong>
-            <span class="story-instructions">长按画面、跳跃键或空格键。落点越居中，分数越高。</span>
+            <span class="story-instructions">点左右微调，箭头变金即对准。<small class="input-methods">长按画面、跳跃键或空格键。</small></span>
             <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
           </div>
           <div class="charge" aria-hidden="true">
-            <span>蓄力</span><div class="charge-track"><i id="charge-fill"></i></div>
+            <span>蓄力<b id="charge-value">0%</b></span>
+            <div class="charge-track"><i id="charge-fill"></i><b id="charge-mark" hidden></b></div>
           </div>
           <button class="button jump-button" id="jump" type="button">按住跳跃</button>
           <span class="visually-hidden" id="game-announcement" aria-live="polite"></span>
