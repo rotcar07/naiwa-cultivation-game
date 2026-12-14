@@ -4,6 +4,17 @@
   const aimLimit = 80;
   const directions = { left: '左侧', forward: '前方', right: '右侧' };
   const courseTopics = ['文以载道', '凝道成德', '修身为本', '家国情怀', '法者法之端', '科技与人文', '审美与境界', '道并行而不相悖'];
+  const laneNames = ['共同主线', '策划支线', '程序支线', '易拉宝支线', '随机事件'];
+  const laneStamps = ['主线', '策划', '程序', '易拉宝', '随机'];
+  // Small drawn marks for the branch map, one per route.
+  const mapIconShapes = {
+    pad: [['ellipse', { cx: 8, cy: 9, rx: 7, ry: 4.7 }], ['path', { d: 'M8 9 13.6 5.4' }]],
+    note: [['path', { d: 'M3.2 3.6h7.6l3 3v7.8H3.2Z' }], ['path', { d: 'M10.8 3.6v3h3' }], ['path', { d: 'M5.4 8.6h5.4M5.4 11.2h5.4' }]],
+    code: [['path', { d: 'M6.2 3.4 3.4 8.2l2.8 4.8M9.8 3.4l2.8 4.8-2.8 4.8' }]],
+    poster: [['rect', { x: 3.6, y: 2.6, width: 8.8, height: 8.6, rx: 1.4 }], ['path', { d: 'M8 11.2v3.4M4.8 14.6h6.4' }]],
+    flag: [['path', { d: 'M4.6 2.4v13.2M4.6 3.4h8.4l-2.3 2.7 2.3 2.7H4.6' }]],
+    spark: [['path', { d: 'M8 2.4l1.3 4.3 4.3 1.3-4.3 1.3L8 13.6l-1.3-4.3L2.4 8l4.3-1.3Z' }]],
+  };
   const eggLines = ['经过你持续不断的努力', '你成功翘掉了所有课程', '不过我相信你只是“我没扫码”而已啦~'];
   const eggCueDurations = [4400, 5000, 5800];
   const lineFade = [
@@ -67,6 +78,7 @@
   const aimThumb = byId('aim-thumb');
   const aimLeft = byId('aim-left');
   const aimRight = byId('aim-right');
+  const pondDock = document.querySelector('.pond-dock');
   const aimLens = aimThumb.querySelector('.aim-lens');
   const aimStatus = byId('aim-status');
   const chargeFill = byId('charge-fill');
@@ -92,6 +104,9 @@
   const branchMapViewport = byId('branch-map-viewport');
   const branchMapSvg = byId('branch-map-svg');
   const branchMapRoutes = byId('branch-map-routes');
+  const branchMapZoomIn = byId('branch-map-zoom-in');
+  const branchMapZoomOut = byId('branch-map-zoom-out');
+  const branchMapRecenter = byId('branch-map-recenter');
   const rareEventDialog = byId('rare-event-dialog');
   const rareEventTitle = byId('rare-event-title');
   const rareEventChance = byId('rare-event-chance');
@@ -129,6 +144,9 @@
   let detourSeen = false;
   let inDetour = false;
   let rareEventAction = null;
+  let mapZoom = 1;
+  const mapZoomLimits = { minimum: .5, maximum: 1.8, step: 1.22 };
+  const mapFrame = { width: 0, height: 0, current: { x: 0, y: 0 }, focus: { x: 0, y: 0 }, keep: null };
 
   const branchKey = (source, choice, target) => `${source}|${choice}|${target}`;
   const branchEdges = Object.entries(story.nodes).flatMap(([source, node]) => node.choices.flatMap((choice) => {
@@ -249,6 +267,26 @@
     return lines;
   }
 
+  function mapNodeIcon(id) {
+    if (Object.hasOwn(story.endings, id)) return 'flag';
+    if (id === 'ddlDetour') return 'spark';
+    return ['pad', 'note', 'code', 'poster'][mapLane(id)] || 'pad';
+  }
+
+  function mapNodeIconGroup(icon) {
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    group.setAttribute('class', 'map-node-icon');
+    group.setAttribute('data-icon', icon);
+    group.setAttribute('transform', 'translate(10 15)');
+    group.setAttribute('aria-hidden', 'true');
+    for (const [tag, attributes] of mapIconShapes[icon] || []) {
+      const shape = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) shape.setAttribute(name, String(value));
+      group.append(shape);
+    }
+    return group;
+  }
+
   function renderBranchMap() {
     const knownNodes = new Set([story.start, ...progress.visitedNodes, ...progress.endings]);
     const nodeTitle = (id) => knownNodes.has(id)
@@ -256,9 +294,10 @@
       : '？？？';
     const visibleNodes = new Set(knownNodes);
     const visibleEdges = branchEdges.filter(({ key }) => progress.seenBranches.has(key));
-    const nodeWidth = 148;
+    const vertical = branchMapViewport.clientWidth < 580 && branchMapViewport.clientHeight > branchMapViewport.clientWidth;
+    const nodeWidth = 180;
     const nodeHeight = 46;
-    const columnGap = 192;
+    const columnGap = vertical ? 108 : 192;
     const rowGap = 18;
     const captionGap = 8;
     const lineHeight = 17;
@@ -270,7 +309,7 @@
     for (const edge of visibleEdges) {
       visibleNodes.add(edge.source);
       visibleNodes.add(edge.target);
-      const lines = wrapMapCaption(edge.label, measure, columnGap - 44);
+      const lines = wrapMapCaption(edge.label, measure, 148);
       if (edge.chance !== null) lines.push(`概率 ${percentage.format(edge.chance)}`);
       const width = Math.ceil(Math.max(...lines.map(measure))) + 22;
       const height = lines.length * lineHeight + 12;
@@ -291,45 +330,56 @@
       if (!columns.has(rank)) columns.set(rank, []);
       columns.get(rank).push(id);
     }
-    const laneNames = ['共同主线', '策划支线', '程序支线', '易拉宝支线', '随机事件'];
     for (const column of columns.values()) column.sort((a, b) => mapLane(a) - mapLane(b) || [...mapNodeIds].indexOf(a) - [...mapNodeIds].indexOf(b));
     const maxRank = Math.max(...columns.keys());
-    const columnPitch = nodeWidth + columnGap;
-    const width = Math.max(480, 2 * margin + maxRank * columnPitch + nodeWidth);
-    const columnLayouts = [...columns].map(([rank, nodes]) => {
+    // In portrait, ranks run down the page and sibling choices sit side by side.
+    // Measure siblings across that axis before placing any of the connectors.
+    const pitch = (vertical ? nodeHeight : nodeWidth) + columnGap;
+    // Compact unknown destinations so three choices fit across a phone.
+    const cardWidth = id => vertical && !knownNodes.has(id) ? 78 : nodeWidth;
+    const labelSpan = (label) => vertical ? label.width : label.height;
+    const project = (along, across) => vertical ? { x: across, y: along } : { x: along, y: across };
+    const rankLayouts = [...columns].map(([rank, nodes]) => {
       const rows = nodes.map((id) => {
-        const captions = routesBySource.get(id) || [];
-        const captionsHeight = captions.reduce((sum, caption) => sum + caption.height, 0)
-          + Math.max(0, captions.length - 1) * captionGap;
-        return { id, captions, captionsHeight, height: Math.max(nodeHeight, captionsHeight) };
+        const labels = routesBySource.get(id) || [];
+        const labelSpace = labels.reduce((sum, label) => sum + labelSpan(label), 0)
+          + Math.max(0, labels.length - 1) * captionGap;
+        const span = vertical ? cardWidth(id) : nodeHeight;
+        return { id, labels, labelSpace, span, size: Math.max(span, labelSpace) };
       });
-      const height = rows.reduce((sum, row) => sum + row.height, 0) + (rows.length - 1) * rowGap;
-      return { rank, rows, height };
+      return { rank, rows, size: rows.reduce((sum, row) => sum + row.size, 0) + (rows.length - 1) * rowGap };
     });
-    const height = Math.max(190, 2 * margin + Math.max(...columnLayouts.map((column) => column.height)));
+    const across = Math.max(...rankLayouts.map(layout => layout.size)) + margin * 2;
+    const along = margin * 2 + maxRank * pitch + (vertical ? nodeHeight : nodeWidth);
+    const { x: width, y: height } = project(along, across);
     const positions = new Map();
     const captions = [];
-    for (const column of columnLayouts) {
-      const x = margin + column.rank * columnPitch;
-      let top = (height - column.height) / 2;
-      for (const row of column.rows) {
-        positions.set(row.id, { x, y: top + (row.height - nodeHeight) / 2 });
-        let captionTop = top + (row.height - row.captionsHeight) / 2;
-        for (const caption of row.captions) {
-          const y = captionTop + caption.height / 2;
-          captions.push({ ...caption, x: x + nodeWidth + columnGap / 2, y });
-          captionTop += caption.height + captionGap;
+    for (const layout of rankLayouts) {
+      const start = margin + layout.rank * pitch;
+      let offset = (across - layout.size) / 2;
+      for (const row of layout.rows) {
+        positions.set(row.id, project(start, offset + (row.size - row.span) / 2));
+        let cursor = offset + (row.size - row.labelSpace) / 2;
+        for (const label of row.labels) {
+          const center = project(start + pitch - columnGap / 2, cursor + labelSpan(label) / 2);
+          captions.push({ ...label, ...center });
+          cursor += labelSpan(label) + captionGap;
         }
-        top += row.height + rowGap;
+        offset += row.size + rowGap;
       }
     }
 
     branchMapSvg.replaceChildren();
     branchMapSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    branchMapSvg.setAttribute('width', String(width));
-    branchMapSvg.setAttribute('height', String(height));
-    branchMapSvg.style.width = `${width}px`;
-    branchMapSvg.style.height = `${height}px`;
+    mapFrame.width = width;
+    mapFrame.height = height;
+    const neighbours = new Set();
+    if (gameOpen && mode === 'story') {
+      for (const edge of visibleEdges) {
+        if (edge.source === currentNode) neighbours.add(edge.target);
+        else if (edge.target === currentNode) neighbours.add(edge.source);
+      }
+    }
 
     const labels = [];
     for (const { edge, lines, x, y, width: labelWidth, height: labelHeight } of captions) {
@@ -337,16 +387,21 @@
       const to = positions.get(edge.target);
       const unlocked = progress.unlockedBranches.has(edge.key);
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      const x1 = from.x + nodeWidth;
-      const y1 = from.y + nodeHeight / 2;
-      const x2 = to.x;
-      const y2 = to.y + nodeHeight / 2;
-      const firstBend = (x - x1) * .55;
-      const lastBend = (x2 - x) * .55;
-      path.setAttribute('d', `M ${x1} ${y1} C ${x1 + firstBend} ${y1}, ${x - firstBend} ${y}, ${x} ${y} C ${x + lastBend} ${y}, ${x2 - lastBend} ${y2}, ${x2} ${y2}`);
+      const x1 = from.x + (vertical ? cardWidth(edge.source) / 2 : nodeWidth);
+      const y1 = from.y + (vertical ? nodeHeight : nodeHeight / 2);
+      const x2 = to.x + (vertical ? cardWidth(edge.target) / 2 : 0);
+      const y2 = to.y + (vertical ? 0 : nodeHeight / 2);
+      const curve = (ax, ay, bx, by) => {
+        const mx = (ax + bx) / 2;
+        const my = (ay + by) / 2;
+        return vertical ? `C ${ax} ${my}, ${bx} ${my}, ${bx} ${by}`
+          : `C ${mx} ${ay}, ${mx} ${by}, ${bx} ${by}`;
+      };
+      path.setAttribute('d', `M ${x1} ${y1} ${curve(x1, y1, x, y)} ${curve(x, y, x2, y2)}`);
       path.setAttribute('class', 'map-edge');
       path.dataset[unlocked ? 'unlocked' : 'seen'] = '';
       if (edge.chance !== null) path.dataset.rare = '';
+      if (edge.source === currentNode || edge.target === currentNode) path.dataset.near = '';
       branchMapSvg.append(path);
       const label = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       label.setAttribute('class', 'map-edge-label');
@@ -371,25 +426,28 @@
     branchMapSvg.append(...labels);
 
     for (const [id, point] of positions) {
+      const known = knownNodes.has(id);
       const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       group.setAttribute('class', 'map-node');
       if (progress.visitedNodes.has(id) || progress.endings.has(id)) group.dataset.visited = '';
       else group.dataset.locked = '';
       if (gameOpen && mode === 'story' && currentNode === id) group.dataset.current = '';
+      else if (neighbours.has(id)) group.dataset.near = '';
       group.setAttribute('transform', `translate(${point.x} ${point.y})`);
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      rect.setAttribute('width', String(nodeWidth));
+      rect.setAttribute('width', String(cardWidth(id)));
       rect.setAttribute('height', String(nodeHeight));
       rect.setAttribute('rx', '11');
+      const icon = known ? mapNodeIcon(id) : null;
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-      text.setAttribute('x', String(nodeWidth / 2));
+      text.setAttribute('x', String(cardWidth(id) / 2 + (icon ? 11 : 0)));
       text.setAttribute('y', String(nodeHeight / 2));
       const title = nodeTitle(id);
-      const letters = Array.from(title);
-      text.textContent = letters.length > 9 ? `${letters.slice(0, 9).join('')}…` : title;
+      text.textContent = title;
       const tooltip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-      tooltip.textContent = knownNodes.has(id) ? `${laneNames[mapLane(id)]} · ${title}` : '尚未到达的故事节点';
+      tooltip.textContent = known ? `${laneNames[mapLane(id)]} · ${title}` : '尚未到达的故事节点';
       group.append(rect, text, tooltip);
+      if (icon) group.append(mapNodeIconGroup(icon));
       branchMapSvg.append(group);
     }
 
@@ -403,19 +461,78 @@
     const unlockedCount = progress.unlockedBranches.size;
     byId('branch-map-summary').textContent = `已到达 ${progress.visitedNodes.size} 个故事节点，走过 ${unlockedCount} 条路线，另有 ${visibleEdges.length - unlockedCount} 条已看到，完成 ${progress.endings.size} 个结局。`;
     const current = positions.get(currentNode) || positions.get(story.start);
-    return { x: current.x + nodeWidth / 2, y: current.y + nodeHeight / 2 };
+    mapFrame.current = { x: current.x + nodeWidth / 2, y: current.y + nodeHeight / 2 };
+    mapFrame.keep = {
+      start: current.x - 10, end: current.x + nodeWidth + 10,
+      top: current.y - 10, bottom: current.y + nodeHeight + 10,
+    };
+    // Leave the outgoing options in view, even when a distant branch is known.
+    const advance = routesBySource.has(currentNode) ? pitch / 2 : 0;
+    mapFrame.focus = {
+      x: mapFrame.current.x + (vertical ? 0 : advance),
+      y: mapFrame.current.y + (vertical ? advance : 0),
+    };
+  }
+
+  function mapScroll(focus, zoom, size, box) {
+    const view = size / 2;
+    const target = focus * zoom - view;
+    if (!box) return target;
+    // Keep the current leaf fully inside the window when the neighbours pull
+    // the centre away from it.
+    const lower = box.end * zoom - size + 6;
+    const upper = box.start * zoom - 6;
+    if (lower > upper) return box.start * zoom - 6;
+    return Math.min(Math.max(target, lower), upper);
+  }
+
+  function applyMapZoom(zoom, focus = mapFrame.focus, keep = null) {
+    const { width, height } = mapFrame;
+    if (!width || !height) return;
+    mapZoom = Math.min(mapZoomLimits.maximum, Math.max(mapZoomLimits.minimum, zoom));
+    const layoutWidth = Math.round(width * mapZoom);
+    const layoutHeight = Math.round(height * mapZoom);
+    branchMapSvg.setAttribute('width', String(layoutWidth));
+    branchMapSvg.setAttribute('height', String(layoutHeight));
+    branchMapSvg.style.width = `${layoutWidth}px`;
+    branchMapSvg.style.height = `${layoutHeight}px`;
+    const vertical = keep ? { start: keep.top, end: keep.bottom } : null;
+    branchMapViewport.scrollTo({
+      left: mapScroll(focus.x, mapZoom, branchMapViewport.clientWidth, keep),
+      top: mapScroll(focus.y, mapZoom, branchMapViewport.clientHeight, vertical),
+      behavior: 'instant',
+    });
+    branchMapZoomOut.disabled = mapZoom <= mapZoomLimits.minimum + 1e-6;
+    branchMapZoomIn.disabled = mapZoom >= mapZoomLimits.maximum - 1e-6;
+  }
+
+  function zoomMapBy(factor) {
+    if (!branchMapDialog.open) return;
+    // Zoom around the middle of what is on screen right now.
+    const center = (scroll, size, extent) => extent * mapZoom <= size ? extent / 2 : (scroll + size / 2) / mapZoom;
+    const focus = {
+      x: center(branchMapViewport.scrollLeft, branchMapViewport.clientWidth, mapFrame.width),
+      y: center(branchMapViewport.scrollTop, branchMapViewport.clientHeight, mapFrame.height),
+    };
+    applyMapZoom(mapZoom * factor, focus);
   }
 
   function openBranchMap() {
     if (!gameOpen || mode !== 'story' || branchMapDialog.open || cutTimer !== null || modalOpen()) return;
-    const current = renderBranchMap();
     showModal(branchMapDialog);
     branchMapClose.focus({ preventScroll: true });
-    branchMapViewport.scrollTo({
-      left: current.x - branchMapViewport.clientWidth / 2,
-      top: current.y - branchMapViewport.clientHeight / 2,
-      behavior: 'instant',
-    });
+    fitBranchMap();
+  }
+
+  function fitBranchMap() {
+    if (!branchMapDialog.open) return;
+    renderBranchMap();
+    // Few known nodes: fill the frame. Large map: keep the local routes readable.
+    const fit = Math.min(
+      branchMapViewport.clientWidth / mapFrame.width,
+      branchMapViewport.clientHeight / mapFrame.height,
+    );
+    applyMapZoom(Math.max(.9, fit), mapFrame.focus, mapFrame.keep);
   }
 
   function showRareEvent({ chance, description = '命运的支线悄悄打开了。', onContinue }) {
@@ -490,32 +607,21 @@
     });
   }
 
+  // Keep the author's sentences intact, including punctuation and Latin words.
   function storyLines(text) {
-    const lines = [];
-    const lineLimit = Math.min(24, Math.max(14, Math.floor((window.innerWidth - 40) / 23)));
-    for (const beat of storyBeats(text)) {
-      let characters = Array.from(beat);
-      while (characters.length > lineLimit) {
-        let boundary = lineLimit;
-        for (let index = lineLimit - 1; index >= Math.floor(lineLimit / 2); index -= 1) {
-          if (/[，、；：]/.test(characters[index])) {
-            boundary = index + 1;
-            break;
-          }
+    const scenes = [];
+    for (const block of text.split(/\n\s*\n/)) {
+      let scene = '';
+      for (const sentence of block.match(/[^。！？!?]*[。！？!?]+[”’」』》）)]*|[^。！？!?]+$/g) || []) {
+        if (scene && Array.from(scene + sentence).length > 45) {
+          scenes.push(scene);
+          scene = '';
         }
-        if (/[a-z\d]/i.test(characters[boundary] || '')) {
-          let wordStart = boundary;
-          while (/[a-z\d]/i.test(characters[wordStart - 1] || '')) wordStart -= 1;
-          if (wordStart >= Math.floor(lineLimit / 2)) boundary = wordStart;
-        }
-        while (/[，。？！、；：”’」』》）]/.test(characters[boundary] || '')) boundary += 1;
-        if (/[“‘「『《（]/.test(characters[boundary - 1] || '')) boundary -= 1;
-        lines.push(characters.slice(0, boundary).join('').trim());
-        characters = characters.slice(boundary);
+        scene += sentence;
       }
-      if (characters.length) lines.push(characters.join('').trim());
+      if (scene) scenes.push(scene);
     }
-    return lines.filter(Boolean);
+    return scenes;
   }
 
   function sceneMood() {
@@ -564,11 +670,26 @@
     incoming.decode().then(showFrame, showFrame);
   }
 
+  function paintStoryProgress(current) {
+    const bar = current.progress;
+    if (!bar) return;
+    const total = current.lines.length;
+    if (bar.childElementCount !== total) {
+      bar.replaceChildren(...Array.from({ length: total }, () => document.createElement('i')));
+    }
+    const beat = Math.min(current.index, total);
+    [...bar.children].forEach((dot, index) => {
+      dot.toggleAttribute('data-past', index < beat - 1);
+      dot.toggleAttribute('data-now', index === beat - 1);
+    });
+  }
+
   function stopNarration(dialog) {
     if (!narration || (dialog && narration.dialog !== dialog)) return;
     clearTimeout(narration.timer);
     narration.skip.hidden = true;
     narration.dialog.classList.remove('is-narrating');
+    narration.progress?.replaceChildren();
     narration = null;
   }
 
@@ -583,7 +704,7 @@
   function skipNarration() {
     const current = narration;
     if (!current?.dialog.open) return;
-    if (current.dialog === storyDialog) continueJumping();
+    if (current.dialog === storyDialog && !inDetour) continueJumping();
     else finishNarration();
   }
 
@@ -605,11 +726,12 @@
     current.content.replaceChildren(paragraph);
     current.index += 1;
     current.dialog.dataset.beat = current.index;
-    changeFilmShot(current);
+    paintStoryProgress(current);
     const egg = current.dialog === eggDialog;
+    changeFilmShot(current);
     const interval = egg
       ? eggCueDurations[current.index - 1]
-      : Math.min(3400, Math.max(1760, 1110 + characters * 86));
+      : Math.min(5100, Math.max(1900, 1110 + characters * 78));
     if (!reducedMotion.matches) {
       const entry = egg && current.index === 1 ? [
         { opacity: 0, transform: 'scale(1.19)', offset: 0 },
@@ -638,12 +760,34 @@
     skip.hidden = !lines.length;
     dialog.classList.add('is-narrating');
     if (!dialog.open) showModal(dialog);
-    narration = { dialog, content, skip, stage, lines, index: 0, done };
+    narration = { dialog, content, skip, stage, lines, index: 0, done, progress: byId(`${prefix}-progress`) };
     if (lines.length) revealBeat();
     else {
       stopNarration();
       done();
     }
+  }
+
+  // One beat per tap. Buttons, links, the slider and the branch options keep
+  // their own clicks: only a tap on the scene itself moves the story forward.
+  function advanceNarration(event) {
+    const current = narration;
+    if (!current?.dialog.open || current.dialog !== event.currentTarget || event.defaultPrevented) return false;
+    if (event.target?.closest?.('button, a, summary, input, textarea, select, [role="slider"]')) return false;
+    if (typeof event.button === 'number' && event.button !== 0) return false;
+    if (!event.repeat) revealBeat();
+    return true;
+  }
+
+  const advanceKeys = ['Space', 'Enter', 'NumpadEnter', 'ArrowRight', 'ArrowDown', 'PageDown'];
+  for (const dialog of [storyDialog, endingDialog, eggDialog]) {
+    dialog.addEventListener('click', (event) => {
+      if (advanceNarration(event)) event.preventDefault();
+    });
+    dialog.addEventListener('keydown', (event) => {
+      if (!advanceKeys.includes(event.code) && !advanceKeys.includes(event.key)) return;
+      if (advanceNarration(event)) event.preventDefault();
+    });
   }
 
   function aimLocked() {
@@ -656,11 +800,20 @@
     aimThumb.setAttribute('aria-disabled', String(aimLocked()));
     aimLeft.disabled = aimLocked() || aimAngle === -aimLimit;
     aimRight.disabled = aimLocked() || aimAngle === aimLimit;
-    if (mode !== 'story') return;
+    if (mode !== 'story') {
+      delete pondDock.dataset.step;
+      pondDock.removeAttribute('data-aligned');
+      return;
+    }
     const status = selectedChoice ? `已对准：${selectedChoice.label}`
       : aimAngle === null ? '点击滑轨或拖动滑钮' : '方向未对准';
     if (aimStatus.textContent !== status) aimStatus.textContent = status;
     aimStatus.parentElement.toggleAttribute('data-aligned', Boolean(selectedChoice));
+    // Guide one jump at a time: find the rail, nudge with the edge buttons,
+    // then hold to charge. The jump button turns gold with the arrow and leaf.
+    const step = selectedChoice ? 'aimed' : aimAngle === null ? 'seek' : 'tune';
+    if (pondDock.dataset.step !== step) pondDock.dataset.step = step;
+    pondDock.toggleAttribute('data-aligned', Boolean(selectedChoice));
     const angleText = aimAngle === 0 ? '正前方' : `向${aimAngle < 0 ? '左' : '右'} ${Math.abs(aimAngle)} 度`;
     aimThumb.setAttribute('aria-valuetext', aimAngle === null ? status : `${angleText}，${status}`);
   }
@@ -696,7 +849,13 @@
   function renderNode() {
     const node = story.nodes[currentNode];
     byId('story-location').textContent = node.title;
-    byId('story-question').textContent = node.prompt || storyBeats(node.text).at(-1);
+    const question = node.prompt || storyBeats(node.text).at(-1);
+    // Prefer a line break between clauses without changing the question.
+    byId('story-question').replaceChildren(...question.split(/(?<=，)/).map(clause => {
+      const span = document.createElement('span');
+      span.textContent = clause;
+      return span;
+    }));
     const available = node.choices.filter((choice) => !choice.when || choice.when === stance);
     for (let i = available.length - 1; i > 0; i -= 1) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -820,10 +979,19 @@
     return window.CollectibleArtwork?.[id] || `assets/collectibles/${id}.webp`;
   }
 
-  function collectionCard(title, mark, theme, detail, { image, replay } = {}) {
+  function collectionCard(title, mark, theme, detail, { image, replay, lane, badge } = {}) {
     const card = document.createElement(replay ? 'button' : 'article');
     card.className = 'catalog-card';
     card.dataset.theme = theme;
+    if (lane !== undefined) {
+      // The route a card came from is written on its back, like a stamp.
+      card.dataset.lane = String(lane);
+      const seal = document.createElement('span');
+      seal.className = 'catalog-lane';
+      seal.textContent = laneStamps[lane] ?? laneStamps[0];
+      seal.title = laneNames[lane] ?? laneNames[0];
+      card.append(seal);
+    }
     if (image) {
       const portrait = document.createElement('img');
       portrait.src = image;
@@ -838,6 +1006,12 @@
       text.className = `catalog-${name}`;
       text.textContent = value;
       card.append(text);
+    }
+    if (badge) {
+      const tag = document.createElement('span');
+      tag.className = 'catalog-badge';
+      tag.textContent = badge;
+      card.append(tag);
     }
     if (replay) {
       card.type = 'button';
@@ -854,14 +1028,14 @@
       if (unlocked) {
         const image = endingPortrait(id);
         items.append(collectionCard(ending.collectible, ending.mark, ending.theme, ending.title, {
-          image,
+          image, lane: mapLane(id), badge: '重播',
           replay: () => showUnlock({
             title: ending.collectible, mark: ending.mark, theme: ending.theme,
             description: ending.title, image, replay: true,
           }),
         }));
       } else {
-        const card = collectionCard('未解锁', '？', 'locked', `结局图鉴 ${String(index + 1).padStart(2, '0')}`);
+        const card = collectionCard('未解锁', '？', 'locked', `结局图鉴 ${String(index + 1).padStart(2, '0')}`, { lane: mapLane(id) });
         card.dataset.locked = '';
         items.append(card);
       }
@@ -870,20 +1044,23 @@
       const description = `已收藏 · 落点 ${progress.collectionScore} 分`;
       const image = window.CollectibleArtwork?.scholar || 'assets/scholar-frog.webp';
       items.append(collectionCard('知行蛙', '书', 'plum', description, {
-        image, replay: () => showUnlock({ title: '知行蛙', mark: '书', theme: 'plum', description, image, replay: true }),
+        image, lane: 0, badge: '重播',
+        replay: () => showUnlock({ title: '知行蛙', mark: '书', theme: 'plum', description, image, replay: true }),
       }));
     }
     const eggCard = progress.laugh
       ? collectionCard('奶蛙大笑', '笑', 'amber', '落水彩蛋 · 重播', {
-        image: eggArt.src, replay: () => showEgg(),
+        image: eggArt.src, lane: 4, replay: () => showEgg(),
       })
-      : collectionCard('未解锁', '？', 'locked', '彩蛋图鉴');
+      : collectionCard('未解锁', '？', 'locked', '彩蛋图鉴', { lane: 4 });
     eggCard.toggleAttribute('data-locked', !progress.laugh);
     items.append(eggCard);
     const extra = progress.collectionScore ? 1 : 0;
     const count = progress.endings.size + Number(progress.laugh) + extra;
     const total = Object.keys(story.endings).length + 1 + extra;
     byId(`${prefix}-summary`).textContent = `已解锁 ${count} 张 · 未解锁 ${total - count} 张`;
+    const bar = byId(`${prefix}-progress`);
+    if (bar) bar.style.setProperty('--progress', `${total ? Math.round(count / total * 100) : 0}%`);
   }
 
   function openCollection() {
@@ -1306,6 +1483,7 @@
           onScore: updateScore,
           onState: (state) => {
             retrying = state === 'retrying';
+            pondDock.dataset.state = state;
             setGoal();
           },
           onCharge: updateCharge,
@@ -1574,7 +1752,7 @@
   window.addEventListener('keydown', (event) => {
     const enterOnJump = event.code === 'Enter' && event.target === jump;
     const spaceInGame = event.code === 'Space' && !event.target.closest?.('a, summary, button:not(#jump), input, textarea');
-    if (!gameOpen || modalOpen() || !(enterOnJump || spaceInGame)) return;
+    if (event.defaultPrevented || !gameOpen || modalOpen() || !(enterOnJump || spaceInGame)) return;
     event.preventDefault();
     if (!event.repeat) startInput(event.code);
   });
@@ -1627,6 +1805,26 @@
     game.resume();
     branchMapButton.focus({ preventScroll: true });
   });
+  window.addEventListener('resize', fitBranchMap);
+  branchMapZoomIn.addEventListener('click', () => zoomMapBy(mapZoomLimits.step));
+  branchMapZoomOut.addEventListener('click', () => zoomMapBy(1 / mapZoomLimits.step));
+  branchMapRecenter.addEventListener('click', () => applyMapZoom(mapZoom, mapFrame.current, mapFrame.keep));
+  branchMapDialog.addEventListener('keydown', (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const zoomIn = event.key === '+' || event.key === '=' || event.code === 'NumpadAdd';
+    const zoomOut = event.key === '-' || event.key === '_' || event.code === 'NumpadSubtract';
+    const recenter = event.key === '0' || event.key === 'Home';
+    if (!zoomIn && !zoomOut && !recenter) return;
+    event.preventDefault();
+    if (recenter) applyMapZoom(mapZoom, mapFrame.current, mapFrame.keep);
+    else zoomMapBy(zoomIn ? mapZoomLimits.step : 1 / mapZoomLimits.step);
+  });
+  branchMapViewport.addEventListener('wheel', (event) => {
+    // A plain wheel keeps scrolling the map; Ctrl/Cmd + wheel zooms in place.
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    zoomMapBy(event.deltaY < 0 ? 1.12 : 1 / 1.12);
+  }, { passive: false });
   endlessDialog.addEventListener('cancel', (event) => event.preventDefault());
   endlessUnlockDialog.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -1635,7 +1833,8 @@
   eggDialog.addEventListener('cancel', (event) => event.preventDefault());
   storyDialog.addEventListener('cancel', (event) => {
     event.preventDefault();
-    continueJumping();
+    if (inDetour && narration) finishNarration();
+    else continueJumping();
   });
   collection.addEventListener('close', () => {
     if (gameOpen && !modalOpen() && !completed) game.resume();

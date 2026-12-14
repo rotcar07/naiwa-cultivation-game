@@ -18,14 +18,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=lily-dart-5">
+  <link rel="stylesheet" href="style.css?v=pond-story-1">
   <link rel="stylesheet" href="egg-motion.css">
   <link rel="stylesheet" href="collectible.css">
   <script src="charge-audio.js?v=lily-dart-5" defer></script>
   <script src="game.js?v=lily-dart-5" defer></script>
   <script src="story-data.js" defer></script>
   <script src="collectible-fx.js" defer></script>
-  <script src="app.js?v=lily-dart-5" defer></script>
+  <script src="app.js?v=pond-story-1" defer></script>
 </head>
 <body>
   <header class="site-header">
@@ -85,7 +85,10 @@
     <section class="home-album page-width" id="home-collection" aria-labelledby="home-collection-title">
       <header class="collection-header">
         <h2 id="home-collection-title" class="scene-title" tabindex="-1">奶蛙图鉴</h2>
-        <p id="home-collection-summary" class="collection-summary" aria-live="polite"></p>
+        <div class="collection-meter">
+          <p id="home-collection-summary" class="collection-summary" aria-live="polite"></p>
+          <div id="home-collection-progress" class="collection-progress" aria-hidden="true"><i></i></div>
+        </div>
       </header>
       <div id="home-collection-items" class="collection-items"></div>
     </section>
@@ -109,10 +112,8 @@
       </div>
     </div>
     <div class="game-heading">
-      <div>
-        <p class="game-lesson">大学生思想文化素养</p>
-        <h1 id="game-title" tabindex="-1">奶蛙修身记</h1>
-      </div>
+      <h1 id="game-title" tabindex="-1">奶蛙修身记</h1>
+      <p class="game-lesson">大学生思想文化素养</p>
       <div class="game-stats">
         <div><span>本次命中</span><strong id="score">0</strong></div>
         <div><span>最高命中</span><strong id="best">0</strong></div>
@@ -157,7 +158,8 @@
         <div class="game-controls">
           <div class="controls-copy">
             <strong>按住蓄力，松开起跳</strong>
-            <span class="story-instructions">点左右微调，箭头变金即对准。<small class="input-methods">长按画面、跳跃键或空格键。</small></span>
+            <span class="story-instructions">点左右微调，箭头变金即对准。</span>
+            <small class="input-methods">长按画面、跳跃键或空格键。</small>
             <span class="endless-instructions">可长按画面或空格键。连续跳上荷叶，刷新最高分。</span>
           </div>
           <div class="charge" aria-hidden="true">
@@ -182,6 +184,7 @@
         <h2 id="story-title" class="scene-title" tabindex="-1"></h2>
         <div id="story-text" class="scene-text" aria-live="polite" aria-relevant="additions"></div>
         <div class="story-actions">
+          <div id="story-progress" class="story-progress" aria-hidden="true"></div>
           <div id="ddl-options" class="ddl-options" role="group" aria-label="专业课支线选项" hidden></div>
           <button id="story-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
         </div>
@@ -216,8 +219,15 @@
         <span><i class="legend-unlocked" aria-hidden="true"></i>已走过</span>
         <span><i class="legend-seen" aria-hidden="true"></i>已看到 · 未解锁</span>
       </div>
-      <div id="branch-map-viewport" class="branch-map-viewport" tabindex="0" role="region" aria-label="可横向和纵向滚动的故事路线图">
-        <svg id="branch-map-svg" role="img" aria-labelledby="branch-map-title branch-map-summary"></svg>
+      <div class="branch-map-stage">
+        <div id="branch-map-viewport" class="branch-map-viewport" tabindex="0" role="region" aria-label="可横向和纵向滚动的故事路线图">
+          <svg id="branch-map-svg" role="img" aria-labelledby="branch-map-title branch-map-summary"></svg>
+        </div>
+        <div class="branch-map-tools" role="group" aria-label="地图缩放">
+          <button id="branch-map-zoom-out" class="map-tool" type="button" aria-label="缩小地图" title="缩小地图">−</button>
+          <button id="branch-map-zoom-in" class="map-tool" type="button" aria-label="放大地图" title="放大地图">＋</button>
+          <button id="branch-map-recenter" class="map-tool map-tool-wide" type="button" aria-label="回到当前故事节点" title="回到当前位置">回到当前位置</button>
+        </div>
       </div>
       <ul id="branch-map-routes" class="visually-hidden" aria-label="已看到和已走过的路线"></ul>
     </div>
@@ -230,6 +240,7 @@
         <h2 id="ending-title" class="scene-title" tabindex="-1"></h2>
         <div id="ending-text" class="scene-text" aria-live="polite" aria-relevant="additions"></div>
         <div class="story-actions">
+          <div id="ending-progress" class="story-progress" aria-hidden="true"></div>
           <button id="ending-skip" class="button button-scene-outline film-skip" type="button" hidden>跳过剧情</button>
         </div>
       </header>
@@ -262,6 +273,7 @@
         <div>
           <h2 id="collection-title" class="scene-title">奶蛙图鉴</h2>
           <p id="collection-summary" class="collection-summary"></p>
+          <div id="collection-progress" class="collection-progress" aria-hidden="true"><i></i></div>
         </div>
         <form method="dialog"><button id="close-collection" class="button button-scene-outline">返回</button></form>
       </header>
